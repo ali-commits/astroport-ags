@@ -1,9 +1,9 @@
-# AGS extension manifest (protocol 2). The copy at the tagged commit is what AGS reads.
+# AGS extension manifest (protocol 3). The copy at the tagged commit is what AGS reads.
 id = "astroport"
 name = "AstroPort"
 version = "0.1.0-testing.5"
 license = "GPL-2.0-only"
-protocol = 2
+protocol = 3
 roles = ["launcher"]
 adapter = "bin/astroport-adapter"
 

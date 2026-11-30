@@ -180,10 +180,6 @@ pub fn detect(folder: Option<&Path>, v: &Versions, cache: &mut HashCache) -> Det
     }
 }
 
-pub fn run_folder(data: &Path, version: &str) -> PathBuf {
-    data.join("generated").join(format!("run-{version}"))
-}
-
 #[derive(Deserialize)]
 struct BuildRecord {
     format: u32,
@@ -192,44 +188,33 @@ struct BuildRecord {
     release: String,
 }
 
-#[derive(Deserialize)]
-struct GeneratedRecord {
-    version: u32,
-    files: HashMap<String, String>,
-}
-
-pub fn built(data: &Path, version: &str, eboot_sha256: &str, release: &str) -> bool {
-    let run = run_folder(data, version);
+/// The build in the folder AGS gives (protocol 3): "built" for this dump and release, "stale"
+/// when another release built it (it still runs until rebuilt), else "missing". AGS certifies
+/// the executable itself.
+pub fn build_state(
+    dir: Option<&Path>,
+    version: &str,
+    eboot_sha256: &str,
+    release: &str,
+) -> &'static str {
+    let Some(dir) = dir else { return "missing" };
     // M2-5 sheet §3.5 requires a regular game file without following a symlink.
-    if !fs::symlink_metadata(run.join("AstroBot")).is_ok_and(|metadata| metadata.is_file()) {
-        return false;
+    if !fs::symlink_metadata(dir.join("AstroBot")).is_ok_and(|metadata| metadata.is_file()) {
+        return "missing";
     }
-
-    let record_path = run.join("build.json");
-    if !record_path.is_file() {
-        return false;
+    let Some(record) = fs::read(dir.join("build.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<BuildRecord>(&bytes).ok())
+    else {
+        return "missing";
+    };
+    if record.format != 1 || record.version != version || record.eboot_sha256 != eboot_sha256 {
+        "missing"
+    } else if record.release != release {
+        "stale"
+    } else {
+        "built"
     }
-    let Ok(bytes) = fs::read(record_path) else {
-        return false;
-    };
-    let Ok(record) = serde_json::from_slice::<BuildRecord>(&bytes) else {
-        return false;
-    };
-    record.format == 1
-        && record.version == version
-        && record.eboot_sha256 == eboot_sha256
-        && record.release == release
-        && generated_executable_is_listed(data, version)
-}
-
-fn generated_executable_is_listed(data: &Path, version: &str) -> bool {
-    // M2-5 sheet §3.5 places the record beside data and keys it relative to data/generated.
-    let Ok(bytes) = fs::read(data.join("../.generated.json")) else {
-        return false;
-    };
-    let executable = format!("run-{version}/AstroBot");
-    serde_json::from_slice::<GeneratedRecord>(&bytes)
-        .is_ok_and(|record| record.version == 1 && record.files.contains_key(&executable))
 }
 
 #[cfg(test)]
@@ -384,54 +369,48 @@ mod tests {
     }
 
     #[test]
-    fn built_needs_matching_record() {
-        let extension = tempdir().unwrap();
-        let data = extension.path().join("data");
-        let run = data.join("generated/run-1.019");
-        assert_eq!(run_folder(&data, "1.019"), run);
-        let is_built = || built(&data, "1.019", "h", "0.1.0");
-        assert!(!is_built());
+    fn build_state_needs_a_matching_record() {
+        let dir = tempdir().unwrap();
+        let run = dir.path().join("1.019-0a1b2c3d");
+        let state = || build_state(Some(&run), "1.019", "h", "0.1.0");
+        assert_eq!(build_state(None, "1.019", "h", "0.1.0"), "missing");
+        assert_eq!(state(), "missing");
 
         fs::create_dir_all(&run).unwrap();
         let game = run.join("AstroBot");
         let record = run.join("build.json");
         fs::write(&game, b"fixture").unwrap();
-        fs::write(
-            extension.path().join(".generated.json"),
-            json!({"version": 1, "files": {"run-1.019/AstroBot": FIXTURE_HASH}}).to_string(),
-        )
-        .unwrap();
         fs::write(&record, "{broken").unwrap();
-        assert!(!is_built());
+        assert_eq!(state(), "missing");
 
         let mut valid =
             json!({"format": 1, "version": "1.019", "eboot_sha256": "h", "release": "0.1.0"});
         fs::write(&record, valid.to_string()).unwrap();
-        assert!(is_built());
+        assert_eq!(state(), "built");
         valid["content_version"] = json!("01.019.000");
         valid["inputs_sha256"] = json!("inputs");
         valid["to_intel"] = json!(false);
-        valid["dump"] = json!(data);
+        valid["dump"] = json!(dir.path());
         fs::write(&record, valid.to_string()).unwrap();
-        assert!(is_built());
+        assert_eq!(state(), "built");
 
-        for (key, value) in [
-            ("format", json!(2)),
-            ("release", json!("0.0.9")),
-            ("eboot_sha256", json!("other")),
-            ("version", json!("1.018")),
+        for (key, value, want) in [
+            ("format", json!(2), "missing"),
+            ("release", json!("0.0.9"), "stale"),
+            ("eboot_sha256", json!("other"), "missing"),
+            ("version", json!("1.018"), "missing"),
         ] {
-            let mut invalid = valid.clone();
-            invalid[key] = value;
-            fs::write(&record, invalid.to_string()).unwrap();
-            assert!(!is_built(), "accepted a mismatched {key}");
+            let mut changed = valid.clone();
+            changed[key] = value;
+            fs::write(&record, changed.to_string()).unwrap();
+            assert_eq!(state(), want, "{key}");
         }
 
         fs::write(&record, valid.to_string()).unwrap();
         let target = run.join("stub");
         fs::rename(&game, &target).unwrap();
         symlink(&target, &game).unwrap();
-        assert!(!is_built());
+        assert_eq!(state(), "missing");
     }
 }
 

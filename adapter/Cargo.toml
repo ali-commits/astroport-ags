@@ -3,7 +3,7 @@ name = "astroport-adapter"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-only"
-description = "AGS extension adapter (protocol 2) for AstroPort"
+description = "AGS extension adapter (protocol 3) for AstroPort"
 
 [[bin]]
 name = "astroport-adapter"

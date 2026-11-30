@@ -18,6 +18,16 @@ impl Drop for Scratch {
     }
 }
 
+fn cpu_vendor(cpuinfo: &str) -> &str {
+    cpuinfo
+        .lines()
+        .find_map(|line| {
+            line.split_once(':')
+                .filter(|(key, _)| key.trim() == "vendor_id")
+        })
+        .map_or("", |(_, value)| value.trim())
+}
+
 fn input_path(name: &str) -> Option<PathBuf> {
     match std::env::var_os(name).filter(|value| !value.is_empty()) {
         Some(path) => Some(PathBuf::from(path)),
@@ -152,7 +162,7 @@ fn real_relink_writes_the_expected_files() {
         &relinker,
         &reference.join("eboot.elf"),
         &out,
-        needs_to_intel(&cpuinfo),
+        needs_to_intel(cpu_vendor(&cpuinfo)),
         &log,
     );
     assert_eq!(

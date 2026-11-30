@@ -1,8 +1,4 @@
-use crate::{
-    dump::{self, VersionEntry},
-    settings::SettingsMap,
-    DAMAGED_INSTALLATION,
-};
+use crate::{dump::VersionEntry, settings::SettingsMap, DAMAGED_INSTALLATION};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -70,6 +66,10 @@ pub fn read_preset(path: &Path) -> Result<BTreeMap<String, String>, String> {
 pub struct Launch<'a> {
     pub install: &'a Path,
     pub data: &'a Path,
+    /// The build folder AGS gives (`build_dir`).
+    pub run: &'a Path,
+    /// The mods the active profile turns on; `None` takes the defaults.
+    pub mods: Option<BTreeSet<String>>,
     pub entry: &'a VersionEntry,
     pub map: &'a SettingsMap,
     pub available: &'a BTreeSet<String>,
@@ -186,16 +186,19 @@ pub fn plan(l: &Launch, params: &Value) -> Result<Value, String> {
         };
         chosen.insert(key.clone(), value);
     }
-    let advanced_on = values["advanced.patches"]
-        .as_array()
-        .filter(|ids| ids.iter().all(Value::is_string))
-        .or_else(|| l.defaults["advanced.patches"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|id| l.available.contains(*id))
-        .map(str::to_owned)
-        .collect();
+    let advanced_on = match &l.mods {
+        Some(on) => on.clone(),
+        None => l.defaults["advanced.patches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    }
+    .into_iter()
+    .filter(|id| l.available.contains(id))
+    .collect();
     let mut selection = l
         .map
         .select(&chosen, &advanced_on)
@@ -211,7 +214,7 @@ pub fn plan(l: &Launch, params: &Value) -> Result<Value, String> {
         .and_then(language_index)
         .unwrap_or(1);
 
-    let run = dump::run_folder(l.data, &l.entry.version);
+    let run = l.run;
     let run_dir = run.to_str().ok_or(DAMAGED_INSTALLATION)?;
     let install = l.install.to_str().ok_or(DAMAGED_INSTALLATION)?;
     let expand = |value: &str| {

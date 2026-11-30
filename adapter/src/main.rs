@@ -1,6 +1,9 @@
 mod device;
 mod dump;
+mod inputs;
 mod launch;
+mod library;
+mod mods;
 mod page;
 mod rpc;
 mod settings;
@@ -13,6 +16,7 @@ use page::GAME_ID;
 use rpc::{read_frame, write_frame, RpcError};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     env, fs, io,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -29,65 +33,82 @@ struct State {
     map: Result<settings::SettingsMap, String>,
     store: Store,
     cache: HashCache,
-    device: Option<Device>,
+    /// The facts AGS sent with `hello`; a job or launch may send newer ones.
+    device: Device,
     events: Vec<Value>,
 }
 
+fn not_found_game() -> RpcError {
+    RpcError::new("not-found", "AstroPort has no such game.")
+}
+
+fn absolute(value: &Value) -> Option<&Path> {
+    value.as_str().map(Path::new).filter(|p| p.is_absolute())
+}
+
 impl State {
-    fn device(&mut self) -> &Device {
-        self.device
-            .get_or_insert_with(|| device::probe(Path::new("/sys"), device::nvidia_smi))
+    /// The dump AGS sent in `inputs`, else the one last checked.
+    fn detect(&mut self, inputs: &Value) -> Detected {
+        let dump = inputs::dump(inputs).or_else(|| self.store.dump_folder());
+        dump::detect(dump.as_deref(), &self.versions, &mut self.cache)
     }
 
-    fn detect(&mut self) -> Detected {
-        dump::detect(
-            self.store.dump_folder().as_deref(),
-            &self.versions,
-            &mut self.cache,
-        )
-    }
-
-    fn is_built(&self, version: &str, eboot_sha256: &str) -> bool {
-        self.release
-            .as_deref()
-            .is_some_and(|release| dump::built(&self.data, version, eboot_sha256, release))
-    }
-
-    fn game_page(&mut self, game: &Value) -> Result<Value, RpcError> {
-        let not_found = || RpcError::new("not-found", "AstroPort has no such game.");
-        if game != GAME_ID {
-            return Err(not_found());
+    fn build_state(&self, dir: Option<&Path>, version: &str, eboot_sha256: &str) -> &'static str {
+        match self.release.as_deref() {
+            Some(release) => dump::build_state(dir, version, eboot_sha256, release),
+            None => "missing",
         }
-        let detected = self.detect();
-        if matches!(detected, Detected::NotSet | Detected::NotFound) {
-            return Err(not_found());
-        }
+    }
 
-        let defaults = device::defaults(self.device());
-        let map = self
-            .map
+    fn device_for(&self, facts: &Value) -> Device {
+        if facts.is_object() {
+            Device::from_facts(facts)
+        } else {
+            self.device.clone()
+        }
+    }
+
+    fn map(&self) -> Result<&settings::SettingsMap, RpcError> {
+        self.map
             .as_ref()
-            .map_err(|_| RpcError::new("failed", DAMAGED_INSTALLATION))?;
-        let (is_built, available) = match &detected {
+            .map_err(|_| RpcError::new("failed", DAMAGED_INSTALLATION))
+    }
+
+    fn available(&self, entry: &dump::VersionEntry) -> Result<BTreeSet<String>, RpcError> {
+        self.map()?
+            .available(&self.install.join("patches").join(&entry.patches))
+            .map_err(|_| RpcError::new("failed", DAMAGED_INSTALLATION))
+    }
+
+    fn game_page(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let detected = self.detect(&params["inputs"]);
+        let defaults = device::defaults(&self.device);
+        let (build, available) = match &detected {
             Detected::Supported {
                 entry,
                 eboot_sha256,
                 ..
             } => (
-                self.is_built(&entry.version, eboot_sha256),
-                map.available(&self.install.join("patches").join(&entry.patches))
-                    .map_err(|_| RpcError::new("failed", DAMAGED_INSTALLATION))?,
+                self.build_state(absolute(&params["build_dir"]), &entry.version, eboot_sha256),
+                self.available(entry)?,
             ),
-            _ => (false, Default::default()),
+            _ => ("missing", Default::default()),
         };
         Ok(page::game_page(
-            &detected, is_built, map, &available, &defaults,
+            &detected,
+            build,
+            self.map()?,
+            &available,
+            &defaults,
         ))
     }
 
-    fn supported_dump(&mut self) -> Result<(PathBuf, dump::VersionEntry, String), RpcError> {
+    fn supported_dump(
+        &mut self,
+        inputs: &Value,
+    ) -> Result<(PathBuf, dump::VersionEntry, String), RpcError> {
         let failed = |message: &str| RpcError::new("failed", message);
-        match self.detect() {
+        match self.detect(inputs) {
             Detected::Supported {
                 dump,
                 entry,
@@ -99,80 +120,97 @@ impl State {
         }
     }
 
+    /// Protocol 3 jobs: `params.params` holds the typed parameters (action, location, inputs).
     fn job_plan(&mut self, params: &Value) -> Result<Value, RpcError> {
-        if params["job"] != "build" {
-            return Err(RpcError::new("not-found", "AstroPort has no such job."));
-        }
         if params["game"] != GAME_ID {
-            return Err(RpcError::new("not-found", "AstroPort has no such game."));
+            return Err(not_found_game());
         }
-        let (dump, _, _) = self.supported_dump()?;
-        Ok(sheet::job_plan(&self.install, &self.data, &dump))
+        let typed = &params["params"];
+        let action = typed["action"].as_str().or(params["job"].as_str());
+        match action {
+            Some("build" | "rebuild") => {
+                let out = absolute(&typed["location"]).ok_or_else(|| {
+                    RpcError::new("invalid-params", "AGS gave no folder for the build.")
+                })?;
+                let (dump, _, _) = self.supported_dump(&typed["inputs"])?;
+                let device = self.device_for(&typed["device"]);
+                Ok(sheet::job_plan(
+                    &self.install,
+                    &self.data,
+                    &dump,
+                    out,
+                    &device.cpu_vendor,
+                    action == Some("rebuild"),
+                ))
+            }
+            Some("clean") => Ok(sheet::clean_plan(&self.install, &self.data)),
+            _ => Err(RpcError::new("not-found", "AstroPort has no such job.")),
+        }
     }
 
     fn launch_plan(&mut self, params: &Value) -> Result<Value, RpcError> {
         if params["game"] != GAME_ID {
-            return Err(RpcError::new("not-found", "AstroPort has no such game."));
+            return Err(not_found_game());
         }
-        let (_, entry, eboot_sha256) = self.supported_dump()?;
+        let (_, entry, eboot_sha256) = self.supported_dump(&params["inputs"])?;
         let failed = |message: &str| RpcError::new("failed", message);
-        if !self.is_built(&entry.version, &eboot_sha256) {
-            return Err(failed("Build the game files first."));
-        }
-        let device = self.device();
-        let defaults = device::defaults(device);
-        let screen = device.screen;
-        let map = self
-            .map
-            .as_ref()
-            .map_err(|_| failed(DAMAGED_INSTALLATION))?;
-        let available = map
-            .available(&self.install.join("patches").join(&entry.patches))
-            .map_err(|_| failed(DAMAGED_INSTALLATION))?;
+        let run = absolute(&params["build_dir"])
+            .filter(|dir| self.build_state(Some(dir), &entry.version, &eboot_sha256) != "missing")
+            .ok_or_else(|| failed("Build the game files first."))?;
+        let device = self.device_for(&params["device"]);
+        let defaults = device::defaults(&device);
+        let available = self.available(&entry)?;
+        let map = self.map()?;
         let launch = launch::Launch {
             install: &self.install,
             data: &self.data,
+            run,
+            mods: mods::chosen(&params["profile"]),
             entry: &entry,
             map,
             available: &available,
             defaults: page::item_defaults(map, &available, &defaults),
-            screen,
+            screen: device.screen,
             nvidia: defaults.dlss,
         };
         launch::plan(&launch, params).map_err(|message| failed(&message))
     }
 
-    fn library_list(&mut self) -> Value {
-        let (directory, version, installed) = match self.detect() {
-            Detected::Supported {
-                dump,
-                entry,
-                eboot_sha256,
-            } => {
-                let installed = self.is_built(&entry.version, &eboot_sha256);
-                (dump, entry.version, installed)
-            }
-            Detected::Unsupported { dump, version, .. } => (dump, version, false),
-            Detected::NotSet | Detected::NotFound => return json!({"games": []}),
-        };
-
-        let mut game = json!({
-            "id": GAME_ID,
-            "title": "Astro Bot",
-            "platform": "PS5",
-            "identity": {"scheme": "ps5-title", "value": GAME_ID},
-            "version": version,
-            "installed": installed
-        });
-        let art = directory.join("sce_sys/icon0.png");
-        if let Some(path) = art.to_str().filter(|_| {
-            fs::symlink_metadata(&art)
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= 2 * 1024 * 1024)
-        }) {
-            game["cover"] = json!(path);
-            game["icon"] = json!(path);
+    fn inputs_check(&mut self, params: &Value) -> Result<Value, RpcError> {
+        if params["game"] != GAME_ID {
+            return Err(not_found_game());
         }
-        json!({"games": [game]})
+        let path = inputs::check_params(params)
+            .map_err(|message| RpcError::new("invalid-params", message))?
+            .to_owned();
+        let detected = dump::detect(Some(&path), &self.versions, &mut self.cache);
+        let state = inputs::state(&detected);
+        if state["state"] != "missing" {
+            // Kept to list the game's version and art; AGS sends its own copy with every job.
+            let values = [("dump_folder".to_owned(), json!(path))].into();
+            self.store
+                .set_machine(values)
+                .map_err(|message| RpcError::new("failed", message))?;
+        }
+        Ok(state)
+    }
+
+    fn mods_list(&mut self, params: &Value) -> Result<Value, RpcError> {
+        if params["game"] != GAME_ID {
+            return Err(not_found_game());
+        }
+        match self.detect(&Value::Null) {
+            Detected::Supported { entry, .. } => {
+                let available = self.available(&entry)?;
+                Ok(mods::list(self.map()?, &available, &entry.version))
+            }
+            _ => Ok(json!([])),
+        }
+    }
+
+    fn library_list(&mut self) -> Value {
+        let detected = self.detect(&Value::Null);
+        json!({"games": [library::entry(detected)]})
     }
 }
 
@@ -181,24 +219,33 @@ fn dispatch(state: &mut State, method: &str, params: &Value) -> Result<Value, Rp
         return Err(RpcError::new("failed", DAMAGED_INSTALLATION));
     }
     match method {
-        "hello" => Ok(json!({
-            "protocol": 2,
-            // AGS requires the installed manifest's version here (it refuses a mismatch at install).
-            "version": state.release.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
-            "roles": ["launcher"],
-            "features": ["library", "page", "values", "jobs", "live", "native_frames", "metrics"],
-            "controllers": [{
-                "kind": "dualsense",
-                "features": ["gyro", "touchpad", "adaptive_triggers", "haptics"]
-            }],
-            "metrics": [
-                {"key": "game_fps", "label": "Game FPS", "unit": "fps", "type": "number", "min_interval_ms": 1000},
-                {"key": "frame_time_ms", "label": "Frame time", "unit": "ms", "type": "number", "min_interval_ms": 1000}
-            ]
-        })),
+        "hello" => {
+            if params["device"].is_object() {
+                state.device = Device::from_facts(&params["device"]);
+            }
+            Ok(json!({
+                "protocol": 3,
+                // AGS requires the installed manifest's version here (it refuses a mismatch at install).
+                "version": state.release.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
+                "roles": ["launcher"],
+                "features": ["library", "page", "values", "jobs", "live", "native_frames", "metrics"],
+                "controllers": [{
+                    "kind": "dualsense",
+                    "features": ["gyro", "touchpad", "adaptive_triggers", "haptics"]
+                }],
+                "metrics": [
+                    {"key": "game_fps", "label": "Game FPS", "unit": "fps", "type": "number", "min_interval_ms": 1000},
+                    {"key": "frame_time_ms", "label": "Frame time", "unit": "ms", "type": "number", "min_interval_ms": 1000}
+                ]
+            }))
+        }
         "library.list" => Ok(state.library_list()),
         "launch.plan" => state.launch_plan(params),
         "job.plan" => state.job_plan(params),
+        "inputs.check" => state.inputs_check(params),
+        "mods.list" => state.mods_list(params),
+        // AGS reads library.list after this notice; nothing here depends on it.
+        "job.finished" => Ok(json!({})),
         "values.get" => match params["scope"].as_str() {
             Some("machine") => Ok(json!({"values": state.store.machine()})),
             Some("game") => Ok(json!({"values": {}})),
@@ -244,10 +291,12 @@ fn dispatch(state: &mut State, method: &str, params: &Value) -> Result<Value, Rp
         }
         "page.describe" => {
             let page = if params["game"].is_null() {
-                let detected = state.detect();
-                page::extension_page(&state.store, &detected)
+                let detected = state.detect(&Value::Null);
+                page::extension_page(&detected)
+            } else if params["game"] != GAME_ID {
+                return Err(not_found_game());
             } else {
-                state.game_page(&params["game"])?
+                state.game_page(params)?
             };
             if cfg!(debug_assertions) {
                 let limits = page::check_limits(&page);
@@ -296,7 +345,7 @@ fn run() -> io::Result<()> {
         map,
         store,
         cache: HashCache::default(),
-        device: None,
+        device: Device::default(),
         events: Vec::new(),
     };
 

@@ -87,7 +87,7 @@ For a testing version, use the title `# AstroPort <version> (testing)`.
 ```markdown
 # AstroPort <version>
 
-Needs AGS with extension protocol 2 and extension jobs (AGS milestone 3 or later: the game files are built by an extension job and launched from `generated/`). Supported game versions: 1.019 (PPSA21567), and 1.018 (less tested).
+Needs AGS 0.42 or later (extension protocol 3: the dump is the game's input, and the game files are built by an AGS job into a build folder in AGS's game location). Supported game versions: 1.019 (PPSA21567), and 1.018 (less tested).
 
 - **Changes:** ...
 - **Known issues:** ...

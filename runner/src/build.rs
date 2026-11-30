@@ -1,5 +1,6 @@
 use crate::layout::{
-    find_fonts, install_libs, link_app0, link_fonts, link_saves, place_outputs, FORWARDERS, RENDERER_LIBS,
+    find_fonts, install_libs, link_app0, link_fonts, link_saves, place_outputs, FORWARDERS,
+    RENDERER_LIBS,
 };
 use crate::progress::{Progress, STEPS};
 use crate::unwrap::unwrap_file;
@@ -17,8 +18,13 @@ use std::process::Command;
 
 pub struct BuildArgs {
     pub dump: PathBuf,
+    /// The extension's data folder: saves stay there.
     pub data: PathBuf,
     pub install: PathBuf,
+    /// The build folder AGS made in its game location; the build writes only here.
+    pub out: PathBuf,
+    /// From AGS's device facts, for example `AuthenticAMD`; empty when unknown.
+    pub cpu_vendor: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,14 +39,18 @@ pub struct Record {
     pub dump: String,
 }
 
-pub fn run_dir(data: &Path, version: &str) -> PathBuf {
-    data.join("generated").join(format!("run-{version}"))
-}
-
 pub fn inputs_sha256(install: &Path) -> io::Result<String> {
     let mut paths = vec![PathBuf::from("anyps5/relinker"), PathBuf::from(EXPORTS)];
-    paths.extend(FORWARDERS.into_iter().chain(RENDERER_LIBS).map(|name| Path::new("lib").join(name)));
-    for (dir, matches) in [("anyps5/libs", is_prx as fn(&Path) -> bool), ("lib", is_dlss)] {
+    paths.extend(
+        FORWARDERS
+            .into_iter()
+            .chain(RENDERER_LIBS)
+            .map(|name| Path::new("lib").join(name)),
+    );
+    for (dir, matches) in [
+        ("anyps5/libs", is_prx as fn(&Path) -> bool),
+        ("lib", is_dlss),
+    ] {
         for entry in fs::read_dir(install.join(dir))? {
             let path = Path::new(dir).join(entry?.file_name());
             if matches(&path) && install.join(&path).is_file() {
@@ -84,7 +94,11 @@ pub fn missing_imports(registry: &str, exports: &str) -> Result<Vec<String>, ser
         nid: String,
         library: String,
     }
-    let forwarded = |library: &str| FORWARDERS.iter().any(|name| name.strip_suffix(".prx") == Some(library));
+    let forwarded = |library: &str| {
+        FORWARDERS
+            .iter()
+            .any(|name| name.strip_suffix(".prx") == Some(library))
+    };
     let exported: HashSet<&str> = exports
         .lines()
         .filter_map(|line| {
@@ -96,7 +110,11 @@ pub fn missing_imports(registry: &str, exports: &str) -> Result<Vec<String>, ser
     let mut missing = BTreeSet::new();
     for import in serde_json::from_str::<Vec<Import>>(registry)? {
         let nid = import.nid.split('#').next().unwrap_or_default();
-        if let Some(library) = import.library.strip_suffix(".prx").filter(|library| forwarded(library)) {
+        if let Some(library) = import
+            .library
+            .strip_suffix(".prx")
+            .filter(|library| forwarded(library))
+        {
             if !exported.contains(nid) {
                 missing.insert(format!("{nid} ({library})"));
             }
@@ -112,10 +130,13 @@ fn check_imports(install: &Path, run: &Path) -> Result<(), JobError> {
     for entry in fs::read_dir(run)? {
         let path = entry?.path();
         if path.to_string_lossy().ends_with(".registry.json") {
-            let found = missing_imports(&fs::read_to_string(&path)?, &exports).map_err(|error| JobError {
-                category: "internal",
-                message: format!("{}: {error}", path.display()),
-            })?;
+            let found =
+                missing_imports(&fs::read_to_string(&path)?, &exports).map_err(|error| {
+                    JobError {
+                        category: "internal",
+                        message: format!("{}: {error}", path.display()),
+                    }
+                })?;
             missing.extend(found);
         }
     }
@@ -131,11 +152,9 @@ fn check_imports(install: &Path, run: &Path) -> Result<(), JobError> {
     })
 }
 
-pub fn needs_to_intel(cpuinfo: &str) -> bool {
-    !cpuinfo.lines().any(|line| {
-        line.split_once(':')
-            .is_some_and(|(key, value)| key.trim() == "vendor_id" && value.trim() == "AuthenticAMD")
-    })
+/// Only an AMD CPU runs the game's code as compiled; an unknown vendor converts, which is safe.
+pub fn needs_to_intel(cpu_vendor: &str) -> bool {
+    cpu_vendor != "AuthenticAMD"
 }
 
 pub fn relink(
@@ -180,10 +199,9 @@ pub fn build(
     let detected = detect(&args.dump, &args.install.join("patches/versions.json"))?;
     let fonts = find_fonts(font_roots)?;
     let dump = args.dump.canonicalize()?;
-    let run = run_dir(&args.data, &detected.version);
+    let run = args.out.clone();
     check_output_dir(&run, &dump)?;
     check_output_dir(&args.data.join("saves"), &dump)?;
-    create_real_dir(&args.data.join("generated"))?;
     create_real_dir(&run)?;
     let record_path = run.join("build.json");
     remove_file_if_present(&record_path)?;
@@ -208,7 +226,7 @@ pub fn build(
     }
 
     progress.step(2, 0, 1, "steps", STEPS[2]);
-    let to_intel = needs_to_intel(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default());
+    let to_intel = needs_to_intel(&args.cpu_vendor);
     relink(
         &args.install.join("anyps5/relinker"),
         &input_elf,
@@ -259,8 +277,21 @@ pub fn build(
     Ok(record)
 }
 
-pub fn status(dump: &Path, data: &Path, version: &str, install: &Path) -> &'static str {
-    let run = run_dir(data, version);
+/// Remove what protocol 2 built in the data folder (`generated`); AGS removes its own build
+/// folders. Saves stay.
+pub fn clean(data: &Path) -> io::Result<()> {
+    let generated = data.join("generated");
+    match fs::symlink_metadata(&generated) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(generated),
+        Ok(_) => fs::remove_file(generated),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// The state of the build in `out`: ready, stale or missing.
+pub fn status(dump: &Path, out: &Path, version: &str, install: &Path) -> &'static str {
+    let run = out;
     let executable = run.join("AstroBot");
     let record_path = run.join("build.json");
     if !is_regular_file(&executable)

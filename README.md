@@ -76,19 +76,22 @@ Releases are built with `scripts/build-release.sh`; see [docs/release.md](docs/r
 
 ## Running
 
-Through AGS: add this repository's URL in AGS, set "Astro Bot dump folder", and press "Build game files".
+Through AGS (0.42 or later, extension protocol 3): add this repository's URL in AGS, choose your
+Astro Bot dump on the game's page ("Needs your game dump"), and press "Build game files". AGS keeps
+the build in its game location, `<location>/astroport/PPSA21567/<build>`, and passes the CPU
+vendor and the GPU from its device facts. The advanced patches are the game's mods in AGS.
 
-By hand, for development. First turn your dump into a run folder, which lands in
-`<data>/generated/run-<version>`:
+By hand, for development. First turn your dump into a run folder:
 
 ```bash
-runner/target/release/astroport-run build --dump <dump folder> --data <data folder> --install build/install
+runner/target/release/astroport-run build --dump <dump folder> --data <data folder> \
+  --out <run folder> [--cpu-vendor AuthenticAMD] --install build/install
 ```
 
 Then start it:
 
 ```bash
-RUN_DIR=<data folder>/generated/run-1019 scripts/play.sh
+RUN_DIR=<run folder> scripts/play.sh
 ```
 
 `scripts/play.sh` is a developer script; its header lists the options (frame cap, start level, patches off,

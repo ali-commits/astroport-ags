@@ -6,24 +6,17 @@ use std::path::Path;
 // sheet §3.1: hello lists "jobs"; without it the host drops the job button.
 // sheet §3.3: progress "step" is a 0-based index into steps (0..=4), past the end clamped to the last; astroport-run sends 0-based.
 // sheet §3.3: a worker exit without a final outcome or error line fails as internal "The job stopped before it finished."
-// sheet §3.5: argv[0] <data>/generated/run-<v>/AstroBot is launched only when listed with its SHA-256 in <ext>/.generated.json, written after a completed job (else generated-changed).
-// SHEET: whether the host calls library.list again after a completed job is not in the M2-5 sheet (§3.8 sends only page.changed); installed flips on the next library.list.
-// SHEET: library entry with installed false: no sheet defines how an unsupported entry hides Play (design 5.1 "no Play button"); the M1 host shows its Install chrome.
-pub fn job_plan(install: &Path, data: &Path, dump: &Path) -> Value {
+// sheet §3.5 (protocol 3): argv[0] <build_dir>/AstroBot runs only when AGS certified it after the job that built that folder.
+// SHEET: whether the host calls library.list again after a completed job is not in the M2-5 sheet (§3.8 sends only page.changed); protocol 3 sends job.finished, then reads library.list.
+// SHEET: library entry with installed false: no sheet defines how an unsupported entry hides Play (design 5.1 "no Play button"); protocol 3 says "Needs" or "Not built" instead.
+fn plan(label: &str, steps: Value, argv: Value, cwd: &Path, writable: Value) -> Value {
     json!({
-        "label": "Build game files",
-        "steps": [
-            "Check the game dump",
-            "Unwrap the game files",
-            "Convert for Linux",
-            "Set up the game folder",
-            "Record the result"
-        ],
-        "argv": [install.join("bin/astroport-run"), "build", "--dump", dump,
-                 "--install", install, "--data", data],
+        "label": label,
+        "steps": steps,
+        "argv": argv,
         "env": {},
-        "cwd": data,
-        "writable": [data.join("generated"), data.join("saves")],
+        "cwd": cwd,
+        "writable": writable,
         "admission": {
             "blocks_launch": true,
             "pauses_while_playing": false,
@@ -35,6 +28,62 @@ pub fn job_plan(install: &Path, data: &Path, dump: &Path) -> Value {
         "resumable": false,
         "cleanup": false
     })
+}
+
+/// Build or rebuild into `out`, the folder AGS made for this build in its game location.
+pub fn job_plan(
+    install: &Path,
+    data: &Path,
+    dump: &Path,
+    out: &Path,
+    cpu_vendor: &str,
+    rebuild: bool,
+) -> Value {
+    let mut argv = vec![
+        json!(install.join("bin/astroport-run")),
+        json!("build"),
+        json!("--dump"),
+        json!(dump),
+        json!("--install"),
+        json!(install),
+        json!("--data"),
+        json!(data),
+        json!("--out"),
+        json!(out),
+    ];
+    if !cpu_vendor.is_empty() {
+        argv.extend([json!("--cpu-vendor"), json!(cpu_vendor)]);
+    }
+    let label = if rebuild {
+        "Rebuild game files"
+    } else {
+        "Build game files"
+    };
+    plan(
+        label,
+        json!([
+            "Check the game dump",
+            "Unwrap the game files",
+            "Convert for Linux",
+            "Set up the game folder",
+            "Record the result"
+        ]),
+        argv.into(),
+        data,
+        json!([out, data.join("saves")]),
+    )
+}
+
+/// Clean: AGS removes its build folders; the runner removes what protocol 2 built in the data
+/// folder (`generated`), which AGS kept until the adopted build had worked.
+pub fn clean_plan(install: &Path, data: &Path) -> Value {
+    plan(
+        "Clean game files",
+        json!(["Remove the game files"]),
+        json!([install.join("bin/astroport-run"), "clean", "--data", data]),
+        data,
+        json!([data.join("generated")]),
+    )
 }
 
 // sheet §6.6: With Step 5 live support, controller.haptics appears once, in the game overlay with no tab (m1 §1.2.2 and §1.3).

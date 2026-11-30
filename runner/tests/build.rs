@@ -1,7 +1,7 @@
 #[allow(dead_code)]
 mod common;
 
-use astroport_run::build::{build, needs_to_intel, run_dir, status, BuildArgs, Record};
+use astroport_run::build::{build, clean, needs_to_intel, status, BuildArgs, Record};
 use astroport_run::layout::NOTO_FONTS;
 use astroport_run::progress::Progress;
 use astroport_run::version::sha256_file;
@@ -54,12 +54,17 @@ impl Fixture {
         }
         let data = root.join("data");
         fs::create_dir(&data).unwrap();
+        // AGS makes the build folder empty in its game location (protocol 3).
+        let out = root.join("location/astroport/PPSA21567/1.019-0a1b2c3d");
+        fs::create_dir_all(&out).unwrap();
         Self {
             root,
             args: BuildArgs {
                 dump,
                 data,
                 install,
+                out,
+                cpu_vendor: String::new(),
             },
             fonts: [font_root],
             eboot_sha256,
@@ -67,7 +72,7 @@ impl Fixture {
     }
 
     fn run(&self) -> PathBuf {
-        run_dir(&self.args.data, "1.019")
+        self.args.out.clone()
     }
 
     fn build(&self) -> Result<Record, astroport_run::JobError> {
@@ -79,12 +84,7 @@ impl Fixture {
     }
 
     fn status(&self) -> &'static str {
-        status(
-            &self.args.dump,
-            &self.args.data,
-            "1.019",
-            &self.args.install,
-        )
+        status(&self.args.dump, &self.args.out, "1.019", &self.args.install)
     }
 
     fn cli(&self, subcommand: &str) -> Command {
@@ -95,8 +95,11 @@ impl Fixture {
             .arg(&self.args.dump)
             .arg("--install")
             .arg(&self.args.install)
-            .arg("--data")
-            .arg(&self.args.data);
+            .arg("--out")
+            .arg(&self.args.out);
+        if subcommand == "build" {
+            command.arg("--data").arg(&self.args.data);
+        }
         command
     }
 }
@@ -142,7 +145,9 @@ fn build_lays_out_the_run_folder() {
     let record = fixture.build().unwrap();
     assert_eq!(record.version, "1.019");
     let run = fixture.run();
-    assert_eq!(run, fixture.args.data.join("generated/run-1.019"));
+    assert_eq!(run, fixture.args.out);
+    // Nothing is built in the data folder any more; saves stay there.
+    assert!(!fixture.args.data.join("generated").exists());
     for path in [
         "AstroBot",
         "AstroBot.registry.json",
@@ -280,7 +285,7 @@ fn changed_install_makes_it_stale() {
     assert_eq!(
         status(
             &other_dump,
-            &fixture.args.data,
+            &fixture.args.out,
             "1.019",
             &fixture.args.install
         ),
@@ -304,9 +309,44 @@ fn unsupported_dump_stops_at_step_one() {
 
 #[test]
 fn to_intel_only_off_on_amd() {
-    assert!(!needs_to_intel("vendor_id\t: AuthenticAMD\n"));
-    assert!(needs_to_intel("vendor_id\t: GenuineIntel\n"));
+    assert!(!needs_to_intel("AuthenticAMD"));
+    assert!(needs_to_intel("GenuineIntel"));
     assert!(needs_to_intel(""));
+}
+
+#[test]
+fn the_cpu_vendor_from_ags_decides_the_intel_conversion() {
+    let mut fixture = Fixture::new("01.019.000");
+    assert!(fixture.build().unwrap().to_intel);
+    fixture.args.cpu_vendor = "AuthenticAMD".into();
+    assert!(!fixture.build().unwrap().to_intel);
+    let args = fs::read_to_string(fixture.run().join("args.txt")).unwrap();
+    assert!(!args.contains("--to-intel"), "{args}");
+}
+
+#[test]
+fn clean_removes_what_protocol_2_built_and_keeps_saves() {
+    let fixture = Fixture::new("01.019.000");
+    let data = &fixture.args.data;
+    fs::create_dir_all(data.join("generated/run-1.019")).unwrap();
+    fs::write(data.join("generated/run-1.019/AstroBot"), b"old").unwrap();
+    fs::create_dir_all(data.join("saves/_sd")).unwrap();
+    clean(data).unwrap();
+    assert!(!data.join("generated").exists());
+    assert!(data.join("saves/_sd").is_dir());
+    // Nothing to clean is fine.
+    clean(data).unwrap();
+
+    let output = binary()
+        .args(["clean", "--data"])
+        .arg(data)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().lines().last(),
+        Some(r#"{"outcome":"completed"}"#)
+    );
 }
 
 #[test]
@@ -341,7 +381,8 @@ fn missing_imports_names_what_the_renderer_lacks() {
                        {"nid":"-Ozn0F1AFRg","library":"libSceAgcDriver.prx"},
                        {"nid":"rTXw65xmLIA#v#v","library":"libSceVideoOut.prx"},
                        {"nid":"unknown#s#s","library":"libc.prx"}]"#;
-    let exports = "0 23LRUSvYu1M libSceAgc Gen5::AgcInit\n1 -Ozn0F1AFRg libSceVideoOut VideoOut::X\n\
+    let exports =
+        "0 23LRUSvYu1M libSceAgc Gen5::AgcInit\n1 -Ozn0F1AFRg libSceVideoOut VideoOut::X\n\
                    2 rTXw65xmLIA libkernel Memory::KernelAllocateDirectMemory\n";
     assert_eq!(
         astroport_run::build::missing_imports(registry, exports).unwrap(),
@@ -353,9 +394,19 @@ fn missing_imports_names_what_the_renderer_lacks() {
 #[test]
 fn build_fails_on_an_import_the_renderer_lacks() {
     let fixture = Fixture::new("01.019.000");
-    fs::write(fixture.args.install.join("lib/astroport-exports.txt"), "0 other libSceAgc X\n").unwrap();
-    let Err(error) = fixture.build() else { panic!("the build must fail") };
+    fs::write(
+        fixture.args.install.join("lib/astroport-exports.txt"),
+        "0 other libSceAgc X\n",
+    )
+    .unwrap();
+    let Err(error) = fixture.build() else {
+        panic!("the build must fail")
+    };
     assert_eq!(error.category, "unsupported");
-    assert!(error.message.contains("23LRUSvYu1M (libSceAgc)"), "{}", error.message);
+    assert!(
+        error.message.contains("23LRUSvYu1M (libSceAgc)"),
+        "{}",
+        error.message
+    );
     assert!(!fixture.run().join("build.json").exists());
 }

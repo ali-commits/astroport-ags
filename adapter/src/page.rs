@@ -1,4 +1,4 @@
-use crate::{device::Defaults, dump::Detected, settings::SettingsMap, sheet, values::Store};
+use crate::{device::Defaults, dump::Detected, settings::SettingsMap, sheet};
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
@@ -7,9 +7,11 @@ use std::{
 
 pub const GAME_ID: &str = "PPSA21567";
 
-pub fn extension_page(_store: &Store, detected: &Detected) -> Value {
+/// The extension's own page: what the dump AGS gave holds. The dump itself is the game's input,
+/// chosen on the game's page.
+pub fn extension_page(detected: &Detected) -> Value {
     let status: Cow<'_, str> = match detected {
-        Detected::NotSet => "Choose the folder of your Astro Bot dump.".into(),
+        Detected::NotSet => "No game dump chosen yet.".into(),
         Detected::NotFound => "No Astro Bot dump in this folder.".into(),
         Detected::Supported { entry, .. } => format!("Found version {}.", entry.version).into(),
         Detected::Unsupported { message, .. } => message.as_str().into(),
@@ -19,24 +21,12 @@ pub fn extension_page(_store: &Store, detected: &Detected) -> Value {
             "id": "astroport.dump",
             "surface": "panel",
             "title": "Game dump",
-            "items": [
-                {
-                    "id": "dump_folder",
-                    "kind": "path",
-                    "pick": "folder",
-                    "nullable": true,
-                    "null_label": "Not set",
-                    "scope": "machine",
-                    "label": "Astro Bot dump folder",
-                    "help": "The folder with eboot.bin and sce_sys, or the folder above it."
-                },
-                {
-                    "id": "dump.status",
-                    "kind": "info",
-                    "label": "Status",
-                    "text": status_text(&status)
-                }
-            ]
+            "items": [{
+                "id": "dump.status",
+                "kind": "info",
+                "label": "Status",
+                "text": status_text(&status)
+            }]
         }]
     })
 }
@@ -97,27 +87,30 @@ fn choice(id: &str, label: &str, options: &[(&str, &str)], segmented: bool) -> V
     item
 }
 
+fn status_page(message: &str) -> Value {
+    let status = panel(
+        "astroport.status",
+        "Version",
+        vec![json!({
+            "id": "status", "kind": "info", "label": "Version", "text": status_text(message)
+        })],
+    );
+    json!({"sections": [status]})
+}
+
+/// The game page; `build` is the state of the build AGS gave (`dump::build_state`).
 pub fn game_page(
     detected: &Detected,
-    is_built: bool,
+    build: &str,
     map: &SettingsMap,
     available: &BTreeSet<String>,
     d: &Defaults,
 ) -> Value {
     match detected {
-        Detected::Unsupported { message, .. } => {
-            let status = panel(
-                "astroport.status",
-                "Version",
-                vec![json!({
-                    "id": "status", "kind": "info", "label": "Version", "text": status_text(message)
-                })],
-            );
-            return json!({"sections": [status]});
-        }
-        Detected::NotSet | Detected::NotFound => {
-            unreachable!("a game page requires a detected game")
-        }
+        Detected::Unsupported { message, .. } => return status_page(message),
+        // AGS asks for the dump on the page itself.
+        Detected::NotSet => return json!({"sections": []}),
+        Detected::NotFound => return status_page("No Astro Bot dump in this folder."),
         Detected::Supported { .. } => {}
     }
 
@@ -132,11 +125,17 @@ pub fn game_page(
         item
     };
     let mut sections = Vec::new();
-    if !is_built {
+    // Build and Rebuild are AGS's jobs; the hero offers the one this build needs.
+    let hero = match build {
+        "missing" => Some(("build", "Build game files")),
+        "stale" => Some(("rebuild", "Rebuild game files")),
+        _ => None,
+    };
+    if let Some((id, label)) = hero {
         sections.push(json!({
             "id": "astroport.build",
             "surface": "hero",
-            "items": [{"id": "build", "kind": "button", "label": "Build game files", "job": true}]
+            "items": [{"id": id, "kind": "button", "label": label, "job": true}]
         }));
     }
 
@@ -190,19 +189,6 @@ pub fn game_page(
         }))],
     ));
 
-    let entries: Vec<_> = map
-        .advanced
-        .iter()
-        .filter(|entry| available.contains(&entry.id))
-        .map(|entry| json!({"id": entry.id, "label": entry.label}))
-        .collect();
-    sections.push(panel(
-        "astroport.advanced",
-        "Advanced",
-        vec![value_item(json!({
-            "id": "advanced.patches", "kind": "toggle_list", "label": "Patches", "entries": entries
-        }))],
-    ));
     sections.push(json!({
         "id": "astroport.overlay",
         "surface": "overlay",
@@ -307,7 +293,7 @@ mod tests {
                 lighting: "fast",
                 dlss: nvidia,
             };
-            let page = game_page(&detected, false, &map, &available, &device);
+            let page = game_page(&detected, "missing", &map, &available, &device);
             check_limits(&page).unwrap();
             let ids: Vec<_> = page["sections"]
                 .as_array()

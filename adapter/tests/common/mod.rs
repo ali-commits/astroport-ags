@@ -25,6 +25,8 @@ pub struct Fixture {
     pub install: PathBuf,
     pub data: PathBuf,
     pub dump: PathBuf,
+    /// The build folder AGS gives (protocol 3), in its game location.
+    pub build: PathBuf,
     _dirs: Vec<tempfile::TempDir>,
 }
 
@@ -86,10 +88,15 @@ impl Fixture {
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82",
         )
         .unwrap();
+        let build = extension
+            .path()
+            .join("location/astroport/PPSA21567/1.019-0a1b2c3d");
+        fs::create_dir_all(&build).unwrap();
         Fixture {
             install,
             data,
             dump: dump.path().to_path_buf(),
+            build,
             _dirs: vec![extension, dump],
         }
     }
@@ -101,24 +108,18 @@ impl Fixture {
     }
 
     pub fn write_build_record(&self, version: &str, eboot_sha256: &str) {
-        let run = self.data.join("generated").join(format!("run-{version}"));
-        fs::create_dir_all(&run).unwrap();
-        fs::write(run.join("AstroBot"), []).unwrap();
+        self.write_build_record_of(version, eboot_sha256, env!("CARGO_PKG_VERSION"));
+    }
+
+    pub fn write_build_record_of(&self, version: &str, eboot_sha256: &str, release: &str) {
+        fs::write(self.build.join("AstroBot"), []).unwrap();
         let record = json!({
             "format": 1,
             "version": version,
             "eboot_sha256": eboot_sha256,
-            "release": env!("CARGO_PKG_VERSION")
+            "release": release
         });
-        fs::write(run.join("build.json"), record.to_string()).unwrap();
-        let generated = json!({
-            "version": 1,
-            "files": {
-                (format!("run-{version}/AstroBot")):
-                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-            }
-        });
-        fs::write(self.data.join("../.generated.json"), generated.to_string()).unwrap();
+        fs::write(self.build.join("build.json"), record.to_string()).unwrap();
     }
 }
 

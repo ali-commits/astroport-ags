@@ -1,33 +1,45 @@
-use astroport_run::build::{build, status, BuildArgs};
+use astroport_run::build::{build, clean, status, BuildArgs};
 use astroport_run::layout::default_font_roots;
 use astroport_run::{progress::Progress, JobError};
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: astroport-run build --dump <DIR> --data <DIR> [--install <DIR>] | status --dump <DIR> --data <DIR> --version <V> [--install <DIR>]";
+const USAGE: &str = "usage: astroport-run build --dump <DIR> --data <DIR> --out <DIR> [--cpu-vendor <VENDOR>] [--install <DIR>] | status --dump <DIR> --out <DIR> --version <V> [--install <DIR>] | clean --data <DIR>";
 
-struct Args {
-    dump: PathBuf,
-    data: PathBuf,
-    install: Option<PathBuf>,
-    version: Option<String>,
+enum Command {
+    Build,
+    Status,
+    Clean,
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Option<Args> {
-    let status = match args.next()?.as_str() {
-        "build" => false,
-        "status" => true,
+#[derive(Default)]
+struct Args {
+    dump: Option<PathBuf>,
+    data: Option<PathBuf>,
+    out: Option<PathBuf>,
+    install: Option<PathBuf>,
+    version: Option<String>,
+    cpu_vendor: Option<String>,
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Option<(Command, Args)> {
+    let command = match args.next()?.as_str() {
+        "build" => Command::Build,
+        "status" => Command::Status,
+        "clean" => Command::Clean,
         _ => return None,
     };
-
-    let (mut dump, mut data, mut install, mut version) = (None, None, None, None);
+    let mut parsed = Args::default();
+    let (mut dump, mut data, mut out, mut install) = (None, None, None, None);
     while let Some(flag) = args.next() {
-        let slot = match flag.as_str() {
-            "--dump" => &mut dump,
-            "--data" => &mut data,
-            "--install" => &mut install,
-            "--version" if status => &mut version,
+        let slot = match (flag.as_str(), &command) {
+            ("--data", Command::Build | Command::Clean) => &mut data,
+            ("--dump", Command::Build | Command::Status) => &mut dump,
+            ("--out", Command::Build | Command::Status) => &mut out,
+            ("--install", Command::Build | Command::Status) => &mut install,
+            ("--version", Command::Status) => &mut parsed.version,
+            ("--cpu-vendor", Command::Build) => &mut parsed.cpu_vendor,
             _ => return None,
         };
         let value = args.next()?;
@@ -36,16 +48,20 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Option<Args> {
         }
         *slot = Some(value);
     }
-
-    if status && version.is_none() {
-        return None;
-    }
-    Some(Args {
-        dump: PathBuf::from(dump?),
-        data: PathBuf::from(data?),
-        install: install.map(PathBuf::from),
-        version,
-    })
+    (parsed.dump, parsed.data, parsed.out, parsed.install) = (
+        dump.map(PathBuf::from),
+        data.map(PathBuf::from),
+        out.map(PathBuf::from),
+        install.map(PathBuf::from),
+    );
+    let complete = match command {
+        Command::Build => parsed.dump.is_some() && parsed.data.is_some() && parsed.out.is_some(),
+        Command::Status => {
+            parsed.dump.is_some() && parsed.out.is_some() && parsed.version.is_some()
+        }
+        Command::Clean => parsed.data.is_some(),
+    };
+    complete.then_some((command, parsed))
 }
 
 fn default_install() -> Result<PathBuf, JobError> {
@@ -61,40 +77,48 @@ fn default_install() -> Result<PathBuf, JobError> {
 }
 
 fn main() -> ExitCode {
-    let Some(args) = parse_args(env::args().skip(1)) else {
+    let Some((command, args)) = parse_args(env::args().skip(1)) else {
         Progress::from_env().error(&JobError {
             category: "internal",
             message: USAGE.into(),
         });
         return ExitCode::from(2);
     };
+    let install = args.install.map_or_else(default_install, Ok);
 
-    if let Some(version) = args.version {
-        let install = args.install.map_or_else(default_install, Ok);
+    if let Command::Status = command {
         let state = install.map_or("missing", |install| {
-            status(&args.dump, &args.data, &version, &install)
+            status(
+                &args.dump.unwrap_or_default(),
+                &args.out.unwrap_or_default(),
+                &args.version.unwrap_or_default(),
+                &install,
+            )
         });
         println!(r#"{{"state":"{state}"}}"#);
         return ExitCode::SUCCESS;
     }
 
     let mut progress = Progress::from_env();
-    let result = args
-        .install
-        .map_or_else(default_install, Ok)
-        .and_then(|install| {
+    let result = match command {
+        Command::Clean => clean(&args.data.unwrap_or_default()).map_err(JobError::from),
+        _ => install.and_then(|install| {
             build(
                 &BuildArgs {
-                    dump: args.dump,
-                    data: args.data,
+                    dump: args.dump.unwrap_or_default(),
+                    data: args.data.unwrap_or_default(),
                     install,
+                    out: args.out.unwrap_or_default(),
+                    cpu_vendor: args.cpu_vendor.unwrap_or_default(),
                 },
                 &default_font_roots(),
                 &mut progress,
             )
-        });
+            .map(drop)
+        }),
+    };
     match result {
-        Ok(_) => {
+        Ok(()) => {
             progress.completed();
             ExitCode::SUCCESS
         }

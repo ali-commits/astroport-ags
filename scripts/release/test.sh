@@ -263,7 +263,7 @@ make_stage() {
   cat >"$stage/ags-extension.toml" <<'EOF'
 id = "astroport"
 version = "0.1.0-testing.1"
-protocol = 2
+protocol = 3
 roles = ["launcher"]
 adapter = "bin/astroport-adapter"
 
@@ -385,7 +385,7 @@ package_tests() {
     ok 'package: bad version'
   fi
   sed 's/^protocol = .*/protocol = 1/' "$T/package-manifest" >"$manifest"
-  if expect_fail 'package: old protocol' 'manifest protocol is "1", not 2 (AGS installs protocol 2 releases only)' \
+  if expect_fail 'package: old protocol' 'manifest protocol is "1", not 3 (this release speaks AGS protocol 3)' \
       "${pack[@]}" "$invalid"; then
     ok 'package: old protocol'
   fi

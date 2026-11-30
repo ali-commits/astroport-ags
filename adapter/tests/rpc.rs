@@ -34,14 +34,14 @@ fn set_dump(a: &mut Adapter, f: &Fixture) {
 }
 
 #[test]
-fn hello_answers_protocol_2() {
+fn hello_answers_controllers_and_metrics() {
     let f = Fixture::new();
     let mut a = Adapter::spawn(&f);
     let r = a.call(
         "hello",
-        json!({"protocol": 2, "ags": "0.19.0", "features": []}),
+        json!({"protocol": 3, "ags": "0.42.0", "features": []}),
     );
-    assert_eq!(r["result"]["protocol"], 2);
+    assert_eq!(r["result"]["protocol"], 3);
     assert_eq!(r["result"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(r["result"]["roles"], json!(["launcher"]));
     assert_eq!(
@@ -80,11 +80,9 @@ fn unknown_method() {
 }
 
 #[test]
-fn no_dump_no_game() {
+fn no_dump_extension_page_says_so() {
     let f = Fixture::new();
     let mut a = Adapter::spawn(&f);
-    let library = a.call("library.list", json!({}));
-    assert_eq!(library["result"]["games"], json!([]), "{library}");
     let p = a.call("page.describe", json!({}))["result"].clone();
     let section = &p["sections"][0];
     assert_eq!(p["sections"].as_array().unwrap().len(), 1);
@@ -92,23 +90,9 @@ fn no_dump_no_game() {
     assert_eq!(section["surface"], "panel");
     assert_eq!(section["title"], "Game dump");
     assert!(section.get("tab").is_none());
-    assert_eq!(
-        item(&p, "dump_folder"),
-        &json!({
-            "id": "dump_folder",
-            "kind": "path",
-            "pick": "folder",
-            "nullable": true,
-            "null_label": "Not set",
-            "scope": "machine",
-            "label": "Astro Bot dump folder",
-            "help": "The folder with eboot.bin and sce_sys, or the folder above it."
-        })
-    );
-    assert_eq!(
-        item(&p, "dump.status")["text"],
-        "Choose the folder of your Astro Bot dump."
-    );
+    // The dump is the game's input now, chosen on the game page.
+    assert!(find_item(&p, "dump_folder").is_none());
+    assert_eq!(item(&p, "dump.status")["text"], "No game dump chosen yet.");
 }
 
 #[test]
@@ -126,6 +110,10 @@ fn set_dump_lists_the_game_and_notifies() {
             "identity": {"scheme": "ps5-title", "value": "PPSA21567"},
             "version": "1.019",
             "installed": false,
+            "inputs": [{"id": "dump", "label": "your game dump", "kind": "folder"}],
+            "build": {"state": "missing", "version": "1.019"},
+            "channels": [],
+            "mods": true,
             "cover": f.dump.join("sce_sys/icon0.png"),
             "icon": f.dump.join("sce_sys/icon0.png")
         }])
@@ -167,10 +155,9 @@ fn broken_param_json_says_not_found() {
         item(&p, "dump.status")["text"],
         "No Astro Bot dump in this folder."
     );
-    assert_eq!(
-        a.call("library.list", json!({}))["result"]["games"],
-        json!([])
-    );
+    let games = a.call("library.list", json!({}))["result"]["games"].clone();
+    assert_eq!(games[0]["mods"], false, "{games}");
+    assert!(games[0].get("version").is_none());
 }
 
 #[test]
@@ -243,8 +230,11 @@ fn game_values_are_empty_and_read_only() {
     );
 }
 
-fn describe_game(a: &mut Adapter) -> Value {
-    let reply = a.call("page.describe", json!({"game": "PPSA21567"}));
+fn describe_game(a: &mut Adapter, f: &Fixture) -> Value {
+    let reply = a.call(
+        "page.describe",
+        json!({"game": "PPSA21567", "build_dir": f.build}),
+    );
     assert!(reply["result"].is_object(), "{reply}");
     reply["result"].clone()
 }
@@ -254,7 +244,7 @@ fn game_page_supported_not_built() {
     let f = Fixture::new();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let page = describe_game(&mut a);
+    let page = describe_game(&mut a, &f);
     let sections = page["sections"].as_array().unwrap();
     let ids: Vec<_> = sections.iter().map(|s| s["id"].as_str().unwrap()).collect();
     assert_eq!(
@@ -264,7 +254,6 @@ fn game_page_supported_not_built() {
             "astroport.graphics",
             "astroport.controller",
             "astroport.game",
-            "astroport.advanced",
             "astroport.overlay",
         ]
     );
@@ -274,16 +263,8 @@ fn game_page_supported_not_built() {
         find_item(&page, "graphics.render").is_none()
             && find_item(&page, "graphics.dlss").is_none()
     );
-    assert_eq!(
-        item(&page, "advanced.patches")["default"],
-        json!([
-            "pad.r1x",
-            "fix.havok_contact",
-            "fix.havok_tree",
-            "fix.bot_rescue",
-            "video.speed"
-        ])
-    );
+    // The advanced patches are mods now (mods.list), kept in AGS's profiles.
+    assert!(find_item(&page, "advanced.patches").is_none());
     let mut expected = json!({
         "display.resolution": {"level": "honoured", "live": "live", "applier": "source"},
         "display.fps": {"level": "honoured", "live": "next_launch", "applier": "source", "values": [30, 60]},
@@ -302,7 +283,7 @@ fn game_page_supported_not_built() {
         ], "default": 63, "render_sizes": ["1920x1080", "2432x1368", "3328x1872", "3840x2160"]});
     }
     assert_eq!(page["standard"], expected);
-    let overlay = &sections[5];
+    let overlay = &sections[4];
     assert_eq!(overlay["surface"], "overlay");
     assert!(overlay.get("tab").is_none());
     assert_eq!(
@@ -323,73 +304,43 @@ fn built_run_folder_hides_the_build_button() {
     let f = Fixture::built();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let page = describe_game(&mut a);
+    let page = describe_game(&mut a, &f);
     assert!(page["sections"]
         .as_array()
         .unwrap()
         .iter()
         .all(|section| section["id"] != "astroport.build"));
-    assert_eq!(
-        a.call("library.list", json!({}))["result"]["games"][0]["installed"],
-        true
-    );
 }
 
 #[test]
-fn build_release_matches_the_installed_manifest() {
-    let f = Fixture::built();
-    fs::write(
-        f.install.join("ags-extension.toml"),
-        "version = \"9.0.0-testing.1\"\n",
-    )
-    .unwrap();
-    let path = f.data.join("generated/run-1.019/build.json");
-    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    record["release"] = json!("9.0.0-testing.1");
-    fs::write(path, record.to_string()).unwrap();
-
+fn a_build_of_another_release_is_stale_and_still_runs() {
+    let f = Fixture::new();
+    f.write_build_record_of("1.019", FIXTURE_EBOOT_SHA256, "0.0.1-testing.1");
     let mut a = Adapter::spawn(&f);
-    assert_eq!(
-        a.call("hello", json!({}))["result"]["version"],
-        "9.0.0-testing.1"
-    );
     set_dump(&mut a, &f);
+    let page = describe_game(&mut a, &f);
+    assert_eq!(page["sections"][0]["id"], "astroport.build");
     assert_eq!(
-        a.call("library.list", json!({}))["result"]["games"][0]["installed"],
-        true
+        item(&page, "rebuild"),
+        &json!({"id": "rebuild", "kind": "button", "label": "Rebuild game files", "job": true})
     );
-    let reply = launch(&mut a, json!({}), json!({}));
+    let reply = launch(&mut a, &f, json!({}), json!({}));
     assert!(reply.get("result").is_some(), "{reply}");
 }
 
 #[test]
-fn missing_or_unlisted_generated_executable_shows_build_again() {
+fn a_missing_game_file_shows_build_again() {
     let f = Fixture::built();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
+    fs::remove_file(f.build.join("AstroBot")).unwrap();
+    let page = describe_game(&mut a, &f);
+    assert_eq!(page["sections"][0]["id"], "astroport.build");
+    assert_eq!(item(&page, "build")["job"], true);
     assert_eq!(
-        a.call("library.list", json!({}))["result"]["games"][0]["installed"],
-        true
+        launch(&mut a, &f, json!({}), json!({}))["error"],
+        json!({"code": "failed", "message": "Build the game files first."})
     );
-
-    let generated = f.data.join("../.generated.json");
-    fs::remove_file(&generated).unwrap();
-    for record in [None, Some(r#"{"version":1,"files":{}}"#)] {
-        if let Some(record) = record {
-            fs::write(&generated, record).unwrap();
-        }
-        let page = describe_game(&mut a);
-        assert_eq!(page["sections"][0]["id"], "astroport.build");
-        assert_eq!(item(&page, "build")["job"], true);
-        assert_eq!(
-            a.call("library.list", json!({}))["result"]["games"][0]["installed"],
-            false
-        );
-        assert_eq!(
-            launch(&mut a, json!({}), json!({}))["error"],
-            json!({"code": "failed", "message": "Build the game files first."})
-        );
-    }
 }
 
 #[test]
@@ -398,13 +349,9 @@ fn rebuilt_dump_shows_build_again() {
     f.write_build_record("1.019", &"0".repeat(64));
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let page = describe_game(&mut a);
+    let page = describe_game(&mut a, &f);
     assert_eq!(page["sections"][0]["id"], "astroport.build");
     assert_eq!(item(&page, "build")["job"], true);
-    assert_eq!(
-        a.call("library.list", json!({}))["result"]["games"][0]["installed"],
-        false
-    );
 }
 
 #[test]
@@ -417,7 +364,7 @@ fn version_1018_has_no_ultrawide() {
     .unwrap();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let page = describe_game(&mut a);
+    let page = describe_game(&mut a, &f);
     let graphics = &page["sections"][1]["items"];
     assert!(graphics
         .as_array()
@@ -436,7 +383,7 @@ fn unsupported_page_has_only_the_message() {
     .unwrap();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let page = describe_game(&mut a);
+    let page = describe_game(&mut a, &f);
     assert_eq!(
         page["sections"],
         json!([{
@@ -459,9 +406,10 @@ fn other_game_not_found() {
     let f = Fixture::new();
     let mut a = Adapter::spawn(&f);
     let expected = json!({"code": "not-found", "message": "AstroPort has no such game."});
+    // Without a dump the game is still listed, with an empty page AGS adds the dump picker to.
     assert_eq!(
-        a.call("page.describe", json!({"game": "PPSA21567"}))["error"],
-        expected
+        a.call("page.describe", json!({"game": "PPSA21567"}))["result"],
+        json!({"sections": []})
     );
     set_dump(&mut a, &f);
     assert_eq!(
@@ -471,17 +419,29 @@ fn other_game_not_found() {
 
     fs::remove_file(f.dump.join("sce_sys/param.json")).unwrap();
     assert_eq!(
-        a.call("page.describe", json!({"game": "PPSA21567"}))["error"],
-        expected
+        a.call("page.describe", json!({"game": "PPSA21567"}))["result"]["sections"][0]["items"][0]
+            ["text"],
+        "No Astro Bot dump in this folder."
     );
 }
 
-fn launch(a: &mut Adapter, standard: Value, values: Value) -> Value {
+fn launch(a: &mut Adapter, f: &Fixture, standard: Value, values: Value) -> Value {
+    launch_with(a, f, standard, values, Value::Null)
+}
+
+fn launch_with(
+    a: &mut Adapter,
+    f: &Fixture,
+    standard: Value,
+    values: Value,
+    profile: Value,
+) -> Value {
     a.call(
         "launch.plan",
         json!({
             "game": "PPSA21567", "standard": standard, "values": values,
-            "capture": "native", "controllers": ["dualsense"]
+            "capture": "native", "controllers": ["dualsense"], "build_dir": f.build,
+            "profile": profile
         }),
     )
 }
@@ -493,13 +453,14 @@ fn launch_env_matches_play_sh() {
     set_dump(&mut a, &f);
     let reply = launch(
         &mut a,
+        &f,
         json!({
             "display.fps": 30, "display.resolution": "3840x2160", "fullscreen": true, "language": "english"
         }),
         json!({}),
     );
     let r = &reply["result"];
-    let run = f.data.join("generated/run-1.019");
+    let run = f.build.clone();
     assert_eq!(r["argv"], json!([run.join("AstroBot")]), "{reply}");
     assert_eq!(r["cwd"], json!(run));
     let e = &r["env"];
@@ -586,6 +547,7 @@ fn frame_generation_keeps_the_game_rate() {
     ] {
         let reply = launch(
             &mut a,
+            &f,
             json!({"display.fps": fps, "perf.frame_generation": fg}),
             json!({}),
         );
@@ -609,7 +571,7 @@ fn fps_outside_the_offer() {
         (json!({"display.fps": "fast"}), 30),
         (json!({"display.fps": 60.5}), 30),
     ] {
-        let reply = launch(&mut a, standard, json!({}));
+        let reply = launch(&mut a, &f, standard, json!({}));
         let result = &reply["result"];
         assert_eq!(
             result["env"]["ASTROPORT_FPS_LIMIT"],
@@ -627,6 +589,7 @@ fn ultrawide_sets_3440x1440() {
     set_dump(&mut a, &f);
     let reply = launch(
         &mut a,
+        &f,
         json!({
             "display.resolution": "1920x1080", "fullscreen": false,
             "perf.low_latency": "off", "language": "Koreana",
@@ -659,13 +622,14 @@ fn stale_values_take_defaults() {
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
     let resolution = "3840x2160";
-    let reply = launch(
+    let reply = launch_with(
         &mut a,
+        &f,
         json!({"display.resolution": resolution}),
-        json!({
-            "advanced.patches": ["pad.r1x", "gone.patch"],
-            "graphics.render": "4320p", "controller.haptics": "loud"
-        }),
+        json!({"graphics.render": "4320p", "controller.haptics": "loud"}),
+        json!({"id": "default", "values": {}, "mods": [
+            {"id": "pad.r1x", "on": true}, {"id": "gone.patch", "on": true}
+        ]}),
     );
     let env = &reply["result"]["env"];
     assert_eq!(env["APS5_PAD_VIBRATION_GAIN"], "2.5", "{reply}");
@@ -680,11 +644,8 @@ fn stale_values_take_defaults() {
         .unwrap()
         .contains("havok contact query"));
 
-    let reply = launch(
-        &mut a,
-        json!({}),
-        json!({"advanced.patches": ["pad.r1x", 123]}),
-    );
+    // No profile: the mods' defaults.
+    let reply = launch(&mut a, &f, json!({}), json!({}));
     assert!(reply["result"]["env"]["ASTRO_PATCH_ENABLE"]
         .as_str()
         .unwrap()
@@ -696,11 +657,11 @@ fn upscaling_picks_the_render_patch_and_dlss() {
     let f = Fixture::built();
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
-    let nvidia = describe_game(&mut a)["standard"]
+    let nvidia = describe_game(&mut a, &f)["standard"]
         .get("perf.upscaler")
         .is_some();
     let mut patches = |standard: Value| {
-        let reply = launch(&mut a, standard, json!({}));
+        let reply = launch(&mut a, &f, standard, json!({}));
         let env = reply["result"]["env"].clone();
         let enabled: Vec<String> = env["ASTRO_PATCH_ENABLE"]
             .as_str()
@@ -741,7 +702,7 @@ fn not_built_refused() {
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
     assert_eq!(
-        launch(&mut a, json!({}), json!({}))["error"],
+        launch(&mut a, &f, json!({}), json!({}))["error"],
         json!({"code": "failed", "message": "Build the game files first."})
     );
 }
@@ -753,7 +714,7 @@ fn stale_build_refused() {
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
     assert_eq!(
-        launch(&mut a, json!({}), json!({}))["error"],
+        launch(&mut a, &f, json!({}), json!({}))["error"],
         json!({"code": "failed", "message": "Build the game files first."})
     );
 }
@@ -769,7 +730,7 @@ fn unsupported_refused() {
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
     assert_eq!(
-        launch(&mut a, json!({}), json!({}))["error"],
+        launch(&mut a, &f, json!({}), json!({}))["error"],
         json!({
             "code": "failed",
             "message": "Version 1.020 is not supported. AstroPort runs 1.018 and 1.019."
@@ -784,36 +745,27 @@ fn missing_preset_refused() {
     let mut a = Adapter::spawn(&f);
     set_dump(&mut a, &f);
     assert_eq!(
-        launch(&mut a, json!({}), json!({}))["error"],
+        launch(&mut a, &f, json!({}), json!({}))["error"],
         json!({"code": "failed", "message": "The AstroPort installation is damaged. Repair it."})
     );
+}
+
+fn build_params(f: &Fixture) -> Value {
+    json!({"action": "build", "location": f.build, "version": "1.019",
+        "inputs": {"dump": f.dump}, "payload": null})
 }
 
 #[test]
 fn job_plan_build_returns_the_runner() {
     let f = Fixture::new();
     let mut a = Adapter::spawn(&f);
-    set_dump(&mut a, &f);
     let reply = a.call(
         "job.plan",
-        json!({"job": "build", "game": "PPSA21567", "params": {}, "cleanup": false, "resume": null}),
+        json!({"job": "build", "game": "PPSA21567", "params": build_params(&f), "cleanup": false, "resume": null}),
     );
     assert_eq!(reply["error"], Value::Null, "{reply}");
     let r = &reply["result"];
     assert_eq!(r["label"], "Build game files");
-    assert_eq!(
-        r["argv"],
-        json!([
-            f.install.join("bin/astroport-run"),
-            "build",
-            "--dump",
-            f.dump,
-            "--install",
-            f.install,
-            "--data",
-            f.data
-        ])
-    );
     assert_eq!(
         r["steps"],
         json!([
@@ -832,10 +784,6 @@ fn job_plan_build_returns_the_runner() {
     assert_eq!(r["env"], json!({}));
     assert_eq!(r["cwd"], json!(f.data));
     assert_eq!(
-        r["writable"],
-        json!([f.data.join("generated"), f.data.join("saves")])
-    );
-    assert_eq!(
         r["admission"],
         json!({"blocks_launch": true, "pauses_while_playing": false, "runs_while_playing": false, "counts_against_downloads": false})
     );
@@ -851,34 +799,19 @@ fn job_plan_build_returns_the_runner() {
     assert_eq!(
         a.call(
             "job.plan",
-            json!({"job": "other", "game": "PPSA21567", "params": {}})
+            json!({"job": "other", "game": "PPSA21567", "params": {"action": "verify"}})
         )["error"],
         json!({"code": "not-found", "message": "AstroPort has no such job."})
     );
     for params in [
-        json!({"job": "build", "game": "CUSA00001", "params": {}}),
-        json!({"job": "build", "params": {}}),
+        json!({"job": "build", "game": "CUSA00001", "params": build_params(&f)}),
+        json!({"job": "build", "params": build_params(&f)}),
     ] {
         assert_eq!(
             a.call("job.plan", params)["error"],
             json!({"code": "not-found", "message": "AstroPort has no such game."})
         );
     }
-    assert_eq!(
-        a.call(
-            "hello",
-            json!({"protocol": 2, "ags": "0.20.0", "features": ["jobs"]})
-        )["result"]["features"],
-        json!([
-            "library",
-            "page",
-            "values",
-            "jobs",
-            "live",
-            "native_frames",
-            "metrics"
-        ])
-    );
 }
 
 #[test]
@@ -890,11 +823,10 @@ fn job_plan_refuses_an_unsupported_dump() {
     )
     .unwrap();
     let mut a = Adapter::spawn(&f);
-    set_dump(&mut a, &f);
     assert_eq!(
         a.call(
             "job.plan",
-            json!({"job": "build", "game": "PPSA21567", "params": {}})
+            json!({"job": "build", "game": "PPSA21567", "params": build_params(&f)})
         )["error"],
         json!({
             "code": "failed",

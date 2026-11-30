@@ -58,7 +58,7 @@ adapter=$(field adapter "$quoted")
 [[ $id == astroport ]] || fail "manifest id is \"$id\", not \"astroport\""
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-testing\.[0-9]+)?$ ]] \
   || fail "version \"$version\" is neither X.Y.Z nor X.Y.Z-testing.N"
-[[ $protocol == 2 ]] || fail "manifest protocol is \"$protocol\", not 2 (AGS installs protocol 2 releases only)"
+[[ $protocol == 3 ]] || fail "manifest protocol is \"$protocol\", not 3 (this release speaks AGS protocol 3)"
 
 relative_path() {
   [[ -n $1 && "/$1/" != *'//'* && "/$1/" != *'/./'* && "/$1/" != *'/../'* ]]
