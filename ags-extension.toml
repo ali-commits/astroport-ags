@@ -6,6 +6,7 @@ license = "GPL-2.0-only"
 protocol = 3
 roles = ["launcher"]
 adapter = "bin/astroport-adapter"
+games_folder = "AstroPort"
 
 [assets]
 icon = "assets/icon.png"

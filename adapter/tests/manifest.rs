@@ -22,6 +22,7 @@ fn manifest_is_protocol_3() {
         &vec![toml::Value::from("launcher")]
     );
     assert_eq!(m["adapter"].as_str(), Some("bin/astroport-adapter"));
+    assert_eq!(m["games_folder"].as_str(), Some("AstroPort"));
     assert_eq!(
         m["install"]["release"]["asset"].as_str(),
         Some("astroport-{version}-linux-{arch}.tar.zst")
