@@ -3,8 +3,9 @@
 use crate::{dump::Detected, inputs, page::GAME_ID};
 use serde_json::{json, Value};
 use std::fs;
+use std::path::{Path, PathBuf};
 
-pub fn entry(detected: Detected) -> Value {
+pub fn entry(detected: Detected, data: &Path) -> Value {
     let mut game = json!({
         "id": GAME_ID,
         "title": "Astro Bot",
@@ -28,14 +29,29 @@ pub fn entry(detected: Detected) -> Value {
         game["version"] = json!(version);
         // AGS owns the build and decides Built; this is the version a build would have.
         game["build"]["version"] = json!(version);
-        let art = directory.join("sce_sys/icon0.png");
-        if let Some(path) = art.to_str().filter(|_| {
-            fs::symlink_metadata(&art)
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= 2 * 1024 * 1024)
-        }) {
+        if let Some(path) = art_copy(&directory.join("sce_sys/icon0.png"), data) {
             game["cover"] = json!(path);
             game["icon"] = json!(path);
         }
     }
     game
+}
+
+/// AGS takes art only from the extension's own folders and the dump is a game input, so the
+/// dump's icon is copied into the data folder. Returns the absolute path of the copy.
+fn art_copy(source: &Path, data: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(source).ok()?;
+    if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(source).ok()?;
+    let folder = data.join("art");
+    fs::create_dir_all(&folder).ok()?;
+    let target: PathBuf = folder.join("icon0.png");
+    if fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
+        let partial = folder.join("icon0.png.partial");
+        fs::write(&partial, &bytes).ok()?;
+        fs::rename(&partial, &target).ok()?;
+    }
+    target.canonicalize().ok()?.to_str().map(str::to_owned)
 }
