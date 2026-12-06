@@ -67,7 +67,7 @@ Not verifiable here without the owner (hands, eyes or decisions):
 - AGS: the installed product. The AGS on this PC is the other agent's streaming test build and must not
   be replaced. The session protocol itself is verified with bridge/examples/session_host.rs (a stand-in
   host on a private socket). That earlier run also tested the frame exporter, now superseded
-  by decision 0134. See [AGS integration](../ags-session.md) for the current fixture.
+  by decision 0136. See [AGS integration](../ags-session.md) for the current fixture.
 - Native Wayland 4K needs fullscreen (windowed, KDE shrinks the window to 2508x1412); window icon
   under X11 (K3); K7 prepare run from the adapter.
 - K5/K8a: a 2500 MiB KYTY_VRAM_BUDGET_MB never ran this level out of video memory; the full-memory

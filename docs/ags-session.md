@@ -1,6 +1,6 @@
 # AGS capture and session socket
 
-Under AGS decision 0134, Streamscope captures AstroPort's fullscreen SDL Vulkan window.
+Under AGS decision 0136, Streamscope captures AstroPort's fullscreen SDL Vulkan window.
 The adapter returns `native_frames: false` from `launch.plan` and advertises `metrics` and
 `live`. Streamed launches use fullscreen. Local launches use the existing fullscreen setting.
 On Linux the renderer uses Wayland or X11 through Xwayland. It reads the window's drawable

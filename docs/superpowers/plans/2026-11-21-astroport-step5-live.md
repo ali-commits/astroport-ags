@@ -1,6 +1,6 @@
 # AstroPort step 5: session socket v2 and live settings, implementation plan
 
-> Decision 0134 supersedes the native frame export design. See [AGS integration](../../ags-session.md).
+> Decision 0136 supersedes the native frame export design. See [AGS integration](../../ags-session.md).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

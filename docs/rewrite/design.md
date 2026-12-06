@@ -1,6 +1,6 @@
 # AstroPort bridge: final design
 
-> Decision 0134 supersedes the native frame export design. See [AGS integration](../ags-session.md).
+> Decision 0136 supersedes the native frame export design. See [AGS integration](../ags-session.md).
 
 Status: milestones M0 to M4 are built and run (section 8); the game starts on the bridge and reaches
 the title level. For those parts the text states the system as built; everything from M5 on is still
