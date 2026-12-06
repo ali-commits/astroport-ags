@@ -157,7 +157,7 @@ Threads that exist while running:
 | Event pump | bridge | Blocks on a Kyty event queue, calls the host for each event. |
 | Input relay | bridge | 4 ms loop: publish pad state, fetch and apply pad output. |
 | Host audio thread | host | Calls the pad-audio entry point. |
-| Session socket worker | ours (`src/streaming/`) | Created by the presenter when a session socket is configured (3.8). |
+| Session socket worker | ours (`src/streaming/`) | Started by the embedding host when a protocol 2 session socket is configured (3.8). |
 
 ### 1.5 Guest memory
 
@@ -836,11 +836,14 @@ Applies frame cap, output size and haptic strength while running.
   list**. Re-home in the new bridge.
 
 ### 3.10 `76b39815` (Ali) - native frames on the session socket
+
+Historical. Decision 0133 supersedes this section. See [AGS integration](../ags-session.md).
+
 Exporter (`exporter.*`, `aspectMode.h`, `captureOptions.h`), a capture class in
 `window/swapchain.cpp` and two external-memory device extensions requested in
 `vulkanWindow.cpp`, one flag in `graphicContext.h`. Upstream edits only; it shares
 `Swapchain::Present` and device creation with the 3p low-latency and DLSS hooks, so expect merge
-adjacency, not dependency. Keep.
+adjacency, not dependency.
 
 ### 3.11 `b8c695b6` (Ali) - NGX on Linux
 CMake: link the Linux NGX static library. In the **3p DLSS file**: on Linux the NGX data

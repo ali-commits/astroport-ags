@@ -1,5 +1,7 @@
 # AstroPort step 5: session socket v2 and live settings, implementation plan
 
+> Decision 0133 supersedes the native frame export design. See [AGS integration](../../ags-session.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The port's renderer speaks AGS session socket protocol 2 (session environment, metrics,

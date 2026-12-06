@@ -1,5 +1,7 @@
 # AstroPort bridge: final design
 
+> Decision 0133 supersedes the native frame export design. See [AGS integration](../ags-session.md).
+
 Status: milestones M0 to M4 are built and run (section 8); the game starts on the bridge and reaches
 the title level. For those parts the text states the system as built; everything from M5 on is still
 design. Base: the "thin-seams" proposal (both judges chose it), with the grafts the judges named and
