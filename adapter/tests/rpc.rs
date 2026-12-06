@@ -52,7 +52,6 @@ fn hello_answers_controllers_and_metrics() {
             "values",
             "jobs",
             "live",
-            "native_frames",
             "metrics"
         ])
     );
@@ -440,7 +439,7 @@ fn launch_with(
         "launch.plan",
         json!({
             "game": "PPSA21567", "standard": standard, "values": values,
-            "capture": "native", "controllers": ["dualsense"], "build_dir": f.build,
+            "capture": "gamescope", "controllers": ["dualsense"], "build_dir": f.build,
             "profile": profile
         }),
     )
@@ -525,7 +524,7 @@ fn launch_env_matches_play_sh() {
         .split(',')
         .any(|patch| patch == "fixed render resolution 3840x2160"));
     assert_eq!(r["writable"], json!([run, f.data.join("saves")]));
-    assert_eq!(r["native_frames"], true);
+    assert_eq!(r["native_frames"], false);
     assert_eq!(r["controllers"], json!(["dualsense"]));
     assert_eq!(
         r["applied"],

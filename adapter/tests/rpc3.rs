@@ -51,7 +51,6 @@ fn hello_answers_protocol_3_launcher() {
             "values",
             "jobs",
             "live",
-            "native_frames",
             "metrics"
         ])
     );
@@ -288,7 +287,7 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
     let mut a = Adapter::spawn(&f);
     let launch = |a: &mut Adapter, extra: Value| {
         let mut params = json!({
-            "game": "PPSA21567", "standard": {}, "values": {}, "capture": "native",
+            "game": "PPSA21567", "standard": {}, "values": {}, "capture": "gamescope",
             "controllers": ["dualsense"], "inputs": {"dump": f.dump}, "build_dir": f.build,
             "device": facts("amd", 8192, "AuthenticAMD")
         });
@@ -309,6 +308,20 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
         r["result"]["writable"],
         json!([f.build, f.data.join("saves")])
     );
+    for capture in ["gamescope", "native"] {
+        let reply = launch(
+            &mut a,
+            json!({"play": "stream", "capture": capture, "standard": {"fullscreen": false}}),
+        );
+        assert_eq!(reply["result"]["native_frames"], false, "{reply}");
+        assert_eq!(reply["result"]["env"]["ASTROPORT_FULLSCREEN"], "1", "{reply}");
+    }
+    let local = launch(
+        &mut a,
+        json!({"play": "local", "standard": {"fullscreen": false}}),
+    );
+    assert_eq!(local["result"]["native_frames"], false, "{local}");
+    assert_eq!(local["result"]["env"]["ASTROPORT_FULLSCREEN"], "0", "{local}");
     // A profile with every mod off skips the default ones.
     let off = launch(
         &mut a,

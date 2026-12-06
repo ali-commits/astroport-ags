@@ -228,7 +228,7 @@ fn dispatch(state: &mut State, method: &str, params: &Value) -> Result<Value, Rp
                 // AGS requires the installed manifest's version here (it refuses a mismatch at install).
                 "version": state.release.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
                 "roles": ["launcher"],
-                "features": ["library", "page", "values", "jobs", "live", "native_frames", "metrics"],
+                "features": ["library", "page", "values", "jobs", "live", "metrics"],
                 "controllers": [{
                     "kind": "dualsense",
                     "features": ["gyro", "touchpad", "adaptive_triggers", "haptics"]
