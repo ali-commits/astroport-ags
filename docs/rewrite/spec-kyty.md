@@ -837,7 +837,7 @@ Applies frame cap, output size and haptic strength while running.
 
 ### 3.10 `76b39815` (Ali) - native frames on the session socket
 
-Historical. Decision 0133 supersedes this section. See [AGS integration](../ags-session.md).
+Historical. Decision 0134 supersedes this section. See [AGS integration](../ags-session.md).
 
 Exporter (`exporter.*`, `aspectMode.h`, `captureOptions.h`), a capture class in
 `window/swapchain.cpp` and two external-memory device extensions requested in
