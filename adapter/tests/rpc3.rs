@@ -284,6 +284,10 @@ fn clean_plans_removal_of_the_build_folder() {
 #[test]
 fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
     let f = Fixture::built();
+    let preset = f.install.join("presets/u59-preset.PPSA21567.json");
+    let mut values: Value = serde_json::from_slice(&fs::read(&preset).unwrap()).unwrap();
+    values["KYTY_PIPELINE_LIST_PREPARE"] = json!("1");
+    fs::write(&preset, serde_json::to_vec(&values).unwrap()).unwrap();
     let mut a = Adapter::spawn(&f);
     let launch = |a: &mut Adapter, extra: Value| {
         let mut params = json!({
@@ -314,7 +318,17 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
             json!({"play": "stream", "capture": capture, "standard": {"fullscreen": false}}),
         );
         assert_eq!(reply["result"]["native_frames"], false, "{reply}");
-        assert_eq!(reply["result"]["env"]["ASTROPORT_FULLSCREEN"], "1", "{reply}");
+        assert_eq!(
+            reply["result"]["env"]["ASTROPORT_FULLSCREEN"],
+            "1",
+            "{reply}"
+        );
+        assert!(
+            reply["result"]["env"]
+                .get("KYTY_PIPELINE_LIST_PREPARE")
+                .is_none(),
+            "{reply}"
+        );
     }
     let local = launch(
         &mut a,

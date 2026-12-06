@@ -1,7 +1,10 @@
 #include "graphics/host_gpu/renderer/pipeline/pipelineList.h"
 
+#include "streaming/sessionEnv.h"
+
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -362,6 +365,12 @@ std::filesystem::path& ExecutablePath() {
 }
 
 } // namespace
+
+bool PipelineListPrepareRequested() {
+	if (Streaming::SessionSocket() != nullptr) return false;
+	const auto* prepare = std::getenv("KYTY_PIPELINE_LIST_PREPARE");
+	return prepare != nullptr && std::strtoull(prepare, nullptr, 10) != 0;
+}
 
 void SetPipelineListExecutable(const std::filesystem::path& path) {
 	std::scoped_lock lock(ExecutableMutex());

@@ -12,6 +12,7 @@
 #include "common/timer.h"
 #include "embed/embedOptions.h"
 #include "graphics/host_gpu/graphicContext.h"
+#include "graphics/host_gpu/renderer/pipeline/pipelineList.h"
 #include "graphics/host_gpu/renderer/render.h"
 #include "graphics/host_gpu/renderer/renderContext.h"
 #include "graphics/host_gpu/vulkanCommon.h"
@@ -24,6 +25,7 @@
 #include "libs/controller.h"
 #include "libs/wheelHost.h"
 #include "loader/systemContent.h"
+#include "streaming/sessionEnv.h"
 #include "streaming/transport.h"
 
 #include <SDL3/SDL.h>
@@ -879,13 +881,18 @@ static void WindowCreate(WindowContext& context) {
 	int height = static_cast<int>(context.graphic_ctx.screen_height);
 
 #if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
-	// RenderDoc can hide Wayland Vulkan surface support; prefer X11 for captures.
-	if (Config::RenderDocEnabled()) {
-		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
-	} else if (Embed::GetOptions().wayland_native) {
+	// RenderDoc can hide Wayland Vulkan surface support. Under AGS, restrict SDL to
+	// the graphical drivers even if an offscreen driver is set in the environment.
+	const bool ags_session = Streaming::SessionSocket() != nullptr;
+	const bool renderdoc = Config::RenderDocEnabled();
+	const bool native_wayland = !renderdoc && Embed::GetOptions().wayland_native;
+	if (ags_session || renderdoc || native_wayland) {
+		SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, native_wayland ? "wayland,x11" : "x11,wayland",
+		                        ags_session ? SDL_HINT_OVERRIDE : SDL_HINT_NORMAL);
+	}
+	if (native_wayland) {
 		// A Wayland window at the display's real resolution under desktop scaling (at 150% a 4K
 		// screen otherwise gets a stretched 2560x1440 surface).
-		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
 		SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
 	}
 #endif
@@ -921,11 +928,10 @@ static void WindowCreate(WindowContext& context) {
 		window_flags |= static_cast<uint32_t>(SDL_WINDOW_BORDERLESS);
 	}
 #endif
-	// The "prepare shaders" run (KYTY_PIPELINE_LIST_PREPARE, read as pipelineCache.cpp reads it)
+	// The standalone "prepare shaders" run (KYTY_PIPELINE_LIST_PREPARE)
 	// builds pipelines and ends by itself while a launcher shows the progress: its window stays
 	// hidden, since a black (fullscreen) one looks like a hung game and takes the focus.
-	if (const auto* prepare = std::getenv("KYTY_PIPELINE_LIST_PREPARE");
-	    prepare != nullptr && std::strtoull(prepare, nullptr, 10) != 0) {
+	if (PipelineListPrepareRequested()) {
 		window_flags = (window_flags | static_cast<uint32_t>(SDL_WINDOW_HIDDEN)) &
 		               ~static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN);
 	}

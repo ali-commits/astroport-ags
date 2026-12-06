@@ -70,6 +70,8 @@ inline constexpr uint64_t PlainModuleIdentitySalt = 0x9E3779B97F4A7C15ull;
 void                                SetPipelineListExecutable(const std::filesystem::path& path);
 [[nodiscard]] std::filesystem::path PipelineListExecutable();
 
+[[nodiscard]] bool PipelineListPrepareRequested();
+
 namespace PipelineList {
 
 inline constexpr char     FileMagic[8]  = {'K', 'Y', 'P', 'L', 'S', 'T', '1', '\0'};
