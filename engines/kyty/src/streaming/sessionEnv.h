@@ -27,8 +27,4 @@ struct SessionSocketChoice {
 	                           std::getenv("AGS_SESSION_PROTOCOL")).path;
 }
 
-[[nodiscard]] inline bool FramesRequested(const char* kyty_stream_frames) noexcept {
-	return kyty_stream_frames == nullptr || std::strcmp(kyty_stream_frames, "0") != 0;
-}
-
 } // namespace Streaming

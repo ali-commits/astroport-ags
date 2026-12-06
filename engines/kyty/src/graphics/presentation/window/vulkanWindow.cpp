@@ -44,7 +44,6 @@
 #include "kernel/memory.h"
 #include "libs/controller.h"
 #include "loader/systemContent.h"
-#include "streaming/sessionEnv.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -2230,6 +2229,9 @@ void WindowContext::CreateVulkan() {
 	EXIT_IF(graphic_ctx.device != nullptr);
 	EXIT_IF(surface != nullptr);
 
+	// Fullscreen and display scaling can change the drawable size SDL initially requested.
+	RefreshSizeFromWindow();
+
 	auto get_instance_proc_addr =
 	    reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
 	if (get_instance_proc_addr == nullptr) {
@@ -2668,20 +2670,6 @@ void WindowContext::CreateVulkan() {
 		Vr::OpenXrAppendExtensions(device_extensions, available_extensions, true);
 		Dlss::AppendExtensions(device_extensions, available_extensions, true);
 		LowLatency::AppendExtensions(device_extensions, available_extensions, graphic_ctx.physical_device);
-		if (Streaming::SessionSocket() != nullptr) {
-			if (HasExtension(available_extensions, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
-			    HasExtension(available_extensions, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME)) {
-				for (const char* name: {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-				                        VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME}) {
-					if (!HasExtension(device_extensions, name)) {
-						device_extensions.push_back(name);
-					}
-				}
-				graphic_ctx.streaming_external_enabled = true;
-			} else {
-				LOGF("Session socket: Vulkan memory/semaphore FD extensions unavailable\n");
-			}
-		}
 	}
 
 	graphic_ctx.device = VulkanCreateDevice(graphic_ctx, device_extensions);

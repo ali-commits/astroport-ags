@@ -81,6 +81,11 @@ Astro Bot dump on the game's page ("Needs your game dump"), and press "Build gam
 the build in its game location, `<location>/astroport/PPSA21567/<build>`, and passes the CPU
 vendor and the GPU from its device facts. The advanced patches are the game's mods in AGS.
 
+AGS captures streamed play in Streamscope, its nested gamescope compositor. AstroPort opens a
+fullscreen SDL Vulkan window on the nested display and presents at the drawable size supplied by
+the compositor. Local play uses the fullscreen preference. The protocol 2 session socket carries
+subscribed metrics and live settings. [AGS integration details](docs/ags-session.md).
+
 By hand, for development. First turn your dump into a run folder:
 
 ```bash

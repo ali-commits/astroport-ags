@@ -99,7 +99,8 @@ project.
 - **Build on Linux with clang.** One line or a few each in `src/common/CMakeLists.txt`, `hleWaitStats.h`,
   `descriptors.cpp`, `ProgramCodec.cpp` and `ResourceTracking.cpp`.
 - **AGS session socket client.** `src/streaming/`, `tests/SessionSocketTests.cpp`, with its CMake wiring and
-  a frame counter in `window.cpp`.
+  a frame counter in `window.cpp`. The embedded renderer uses protocol 2 for metrics and live
+  settings. Streamscope captures the SDL Vulkan window. See [AGS integration](../../docs/ags-session.md).
 - **Qt launcher removed.** `src/launcher`, its six `tests/Launcher*Tests.cpp` and its CMake wiring are not
   in the tree.
 

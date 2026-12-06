@@ -8229,7 +8229,7 @@ void PipelineCache::InitializePipelineList() {
 	// ships them; nothing is logged when there is none). "1": that file, logged when missing. "0": off.
 	// Any other value: that file.
 	const auto* setting = std::getenv("KYTY_PIPELINE_LIST");
-	const bool  prepare = EnvU64("KYTY_PIPELINE_LIST_PREPARE", 0) != 0;
+	const bool  prepare = PipelineListPrepareRequested();
 	const bool  unset   = setting == nullptr || *setting == '\0';
 	const bool  off     = !unset && std::strcmp(setting, "0") == 0;
 	if (off && !prepare) return;
@@ -8700,7 +8700,7 @@ PipelineCache::PipelineCache(GraphicContext& graphics)
 		                     : std::string());
 	}
 	if (EnvU64("KYTY_PIPELINE_STATS", 0) != 0) m_stats_reporter = std::make_unique<StatsReporter>(*this);
-	if (EnvU64("KYTY_PIPELINE_LIST_PREPARE", 0) != 0 && !PipelineCacheTitleId().empty()) RunListPrepare();
+	if (PipelineListPrepareRequested() && !PipelineCacheTitleId().empty()) RunListPrepare();
 }
 
 PipelineCache::~PipelineCache() {

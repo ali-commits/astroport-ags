@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -155,22 +156,17 @@ int Run(const KytyEmbedConfig* config, const KytyEmbedHooks* hooks) {
 	Libs::LibGen5::InitVideoOut_1(&g_symbols);
 	Libs::InitLibKernel_1_Mem(&g_symbols);
 
+	std::optional<Streaming::Transport> session;
 	if (const char* socket = Streaming::SessionSocket(); socket != nullptr) {
-		// Without a host hook the transport skips apply packets; a reply that is not a JSON object
-		// becomes an empty one, because the transport drops the connection on anything else.
 		const auto live = hooks->live_setting;
 		using Hook      = Streaming::Transport::SettingsHook;
-		// Frames are offered by the presenter once it has a frame (swapchain.cpp); until then, and
-		// with KYTY_STREAM_FRAMES=0, the connection carries metrics and settings only.
-		Streaming::Transport::SetSession(
-		    new Streaming::Transport(socket, {}, Streaming::MakeEmulatorMetricsHooks(),
-		                         live == nullptr ? Hook {} : Hook([live](const Streaming::Json& apply) {
-			                         const char* reply = live(apply.dump().c_str());
-			                         auto json = reply != nullptr ? Streaming::Json::parse(reply, nullptr, false)
-			                                                      : Streaming::Json();
-			                         return json.is_object() ? json : Streaming::Json::object();
-		                         }),
-		                         !Streaming::FramesRequested(std::getenv("KYTY_STREAM_FRAMES"))));
+		session.emplace(socket, Streaming::MakeEmulatorMetricsHooks(),
+		                live == nullptr ? Hook {} : Hook([live](const Streaming::Json& apply) {
+			                const char* reply = live(apply.dump().c_str());
+			                auto json = reply != nullptr ? Streaming::Json::parse(reply, nullptr, false)
+			                                             : Streaming::Json();
+			                return json.is_object() ? json : Streaming::Json::object();
+		                }));
 	}
 
 	g_ready.store(true);

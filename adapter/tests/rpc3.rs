@@ -51,7 +51,6 @@ fn hello_answers_protocol_3_launcher() {
             "values",
             "jobs",
             "live",
-            "native_frames",
             "metrics"
         ])
     );
@@ -285,10 +284,14 @@ fn clean_plans_removal_of_the_build_folder() {
 #[test]
 fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
     let f = Fixture::built();
+    let preset = f.install.join("presets/u59-preset.PPSA21567.json");
+    let mut values: Value = serde_json::from_slice(&fs::read(&preset).unwrap()).unwrap();
+    values["KYTY_PIPELINE_LIST_PREPARE"] = json!("1");
+    fs::write(&preset, serde_json::to_vec(&values).unwrap()).unwrap();
     let mut a = Adapter::spawn(&f);
     let launch = |a: &mut Adapter, extra: Value| {
         let mut params = json!({
-            "game": "PPSA21567", "standard": {}, "values": {}, "capture": "native",
+            "game": "PPSA21567", "standard": {}, "values": {}, "capture": "gamescope",
             "controllers": ["dualsense"], "inputs": {"dump": f.dump}, "build_dir": f.build,
             "device": facts("amd", 8192, "AuthenticAMD")
         });
@@ -309,6 +312,30 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
         r["result"]["writable"],
         json!([f.build, f.data.join("saves")])
     );
+    for capture in ["gamescope", "native"] {
+        let reply = launch(
+            &mut a,
+            json!({"play": "stream", "capture": capture, "standard": {"fullscreen": false}}),
+        );
+        assert_eq!(reply["result"]["native_frames"], false, "{reply}");
+        assert_eq!(
+            reply["result"]["env"]["ASTROPORT_FULLSCREEN"],
+            "1",
+            "{reply}"
+        );
+        assert!(
+            reply["result"]["env"]
+                .get("KYTY_PIPELINE_LIST_PREPARE")
+                .is_none(),
+            "{reply}"
+        );
+    }
+    let local = launch(
+        &mut a,
+        json!({"play": "local", "standard": {"fullscreen": false}}),
+    );
+    assert_eq!(local["result"]["native_frames"], false, "{local}");
+    assert_eq!(local["result"]["env"]["ASTROPORT_FULLSCREEN"], "0", "{local}");
     // A profile with every mod off skips the default ones.
     let off = launch(
         &mut a,

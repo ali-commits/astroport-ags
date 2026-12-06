@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -13,7 +12,7 @@
 #include <unistd.h>
 
 namespace Streaming {
-// Task 4 replaces this fixture state with Live().
+// Stub the renderer output state for the socket tests.
 static OutputState& Live() {
 	static OutputState state {};
 	return state;
@@ -71,19 +70,24 @@ public:
 		Send({{"type", "welcome"}, {"version", version}});
 	}
 
+	void Disconnect() {
+		close(peer);
+		peer = -1;
+	}
+
 	void Send(const Json& json) const {
 		Check(SendPacket(peer, json), "send host packet");
 	}
 
-	void Receive(Packet& packet, size_t fds = 0) const {
+	void Receive(Json& packet) const {
 		Check(Poll(peer) & POLLIN, "producer packet is readable");
-		Check(ReceivePacket(peer, packet, fds) == ReceiveResult::Packet, "receive producer packet");
+		Check(ReceivePacket(peer, packet) == ReceiveResult::Packet, "receive producer packet");
 	}
 
 	void Expect(const Json& expected) const {
-		Packet packet;
+		Json packet;
 		Receive(packet);
-		Check(packet.json == expected, "producer packet matches");
+		Check(packet == expected, "producer packet matches");
 	}
 
 	void ExpectFramelessHello() const {
@@ -107,7 +111,7 @@ public:
 
 	void ExpectClosed() const {
 		Check(Poll(peer) & (POLLIN | POLLHUP), "rejected connection closes");
-		Packet packet;
+		Json packet;
 		Check(ReceivePacket(peer, packet) == ReceiveResult::Closed, "no reply before close");
 	}
 
@@ -133,26 +137,24 @@ void TestEnvironment() {
 	Check(SelectSessionSocket("/s", "1").path == nullptr, "protocol 1 is ignored");
 	Check(SelectSessionSocket("/s", nullptr).path == nullptr, "missing protocol is ignored");
 	Check(SelectSessionSocket("", "2").path == nullptr, "empty socket is unset");
-	Check(!FramesRequested("0") && FramesRequested(nullptr) && FramesRequested("1"),
-	      "KYTY_STREAM_FRAMES");
 }
 
 void TestMetricsOnlyHandshake() {
 	Host host;
-	Transport transport(host.path, {}, {}, {}, true);
+	Transport transport(host.path, {}, {});
 	host.ConnectFrameless(transport);
 }
 
 void TestWelcomeVersion1Rejected() {
 	Host host;
-	Transport transport(host.path, {}, {}, {}, true);
+	Transport transport(host.path, {}, {});
 	host.Welcome(1);
 	host.ExpectClosed();
 }
 
 void TestAcceptedVersion1Rejected() {
 	Host host;
-	Transport transport(host.path, {}, {}, {}, true);
+	Transport transport(host.path, {}, {});
 	host.Welcome();
 	host.ExpectFramelessHello();
 	host.Send({{"type", "accepted"}, {"version", 1}, {"frames", false}});
@@ -168,7 +170,7 @@ void TestSettingsApplyRoundTrip() {
 		Check(apply == request, "settings hook receives whole request");
 		return reply;
 	};
-	Transport transport(host.path, {}, {}, settings, true);
+	Transport transport(host.path, {}, settings);
 	host.ConnectFrameless(transport);
 	host.Send(request);
 	host.Expect(reply);
@@ -176,10 +178,10 @@ void TestSettingsApplyRoundTrip() {
 
 void TestSettingsApplyBeforeAccepted() {
 	Host host;
-	Transport transport(host.path, {}, {}, [](const Json& apply) {
+	Transport transport(host.path, {}, [](const Json& apply) {
 		Check(apply["id"] == 8, "no settings hook call before accepted");
 		return Applied(8);
-	}, true);
+	});
 	host.Welcome();
 	host.ExpectFramelessHello();
 	host.Send(Apply(7, {{"controller.haptics", 300}}));
@@ -192,12 +194,12 @@ void TestSettingsApplyBeforeAccepted() {
 void TestOutputAfterResolution() {
 	Host host;
 	Live() = {1920, 1080, 30};
-	Transport transport(host.path, {}, {}, [](const Json& apply) {
+	Transport transport(host.path, {}, [](const Json& apply) {
 		const auto& values = apply["values"];
 		if (values.contains("display.resolution")) Live() = {1280, 720, 30};
 		if (values.contains("display.fps")) Live().fps = values["display.fps"];
 		return Applied(apply["id"], values);
-	}, true);
+	});
 	host.ConnectFrameless(transport);
 	host.Send(Apply(7, {{"display.resolution", "1280x720"}}));
 	host.Expect(Applied(7, {{"display.resolution", "1280x720"}}));
@@ -210,40 +212,19 @@ void TestOutputAfterResolution() {
 	host.Expect({{"type", "output"}, {"width", 1280}, {"height", 720}, {"fps", 60}});
 }
 
-void TestLocalRefusedFallsBackToFrameless() {
+void TestFrameAcceptanceRejected() {
 	Host host;
-	const int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-	Check(fd >= 0, "open test descriptor");
-	Transport transport(host.path, {}, {}, {}, false);
+	Transport transport(host.path, {}, {});
 	host.Welcome();
-	const auto until = std::chrono::steady_clock::now() + 2s;
-	while (transport.Generation() == 0 && std::chrono::steady_clock::now() < until)
-		std::this_thread::sleep_for(1ms);
-	const auto generation = transport.Generation();
-	Check(generation != 0, "welcome sets generation");
-	const PoolDescriptor descriptor {3, 1280, 720, 8192,
-	                                 {5898240, 5898240, 5898240},
-	                                 "0123456789abcdef0123456789abcdef"};
-	std::array<int, 9> fds;
-	fds.fill(fd);
-	const auto ring = std::make_shared<LeaseRing>(descriptor.epoch);
-	transport.SetPool(descriptor, fds, ring, generation);
-
-	Packet hello;
-	host.Receive(hello, 9);
-	PoolDescriptor parsed;
-	Check(ValidateHello(hello.json, hello.fds.size(), parsed), "valid v2 pool hello");
-	Check(hello.json["frames"] == true && parsed.epoch == 3, "pool hello carries frames and epoch");
-	host.Send({{"type", "refused"}, {"version", 2}, {"reason", "local"}});
 	host.ExpectFramelessHello();
-	host.AcceptFrameless(transport);
-	Check(!ring->TryAcquire(), "refused pool leases are retired");
-	close(fd);
+	host.Send({{"type", "accepted"}, {"version", 2}, {"frames", true}});
+	host.ExpectClosed();
+	Check(!transport.Attached(), "frame acceptance does not attach");
 }
 
 void TestUnknownAndSessionState() {
 	Host host;
-	Transport transport(host.path, {}, {}, [](const Json& apply) { return Applied(apply["id"]); }, true);
+	Transport transport(host.path, {}, [](const Json& apply) { return Applied(apply["id"]); });
 	host.ConnectFrameless(transport);
 	host.Send({{"type", "session.state"}, {"state", "paused"}});
 	host.Send({{"type", "x.y"}});
@@ -270,20 +251,33 @@ void TestMetrics() {
 	      "only frame_time_ms subscribed");
 
 	Host host;
-	Transport transport(host.path, {}, {{}, [values](MetricMask) { return values; }}, {}, true);
+	Transport transport(host.path, {{}, [values](MetricMask) { return values; }}, {});
 	host.ConnectFrameless(transport);
 	host.Send(first);
 	{
-		Packet packet;
+		Json packet;
 		host.Receive(packet);
-		Check(packet.json["type"] == "metrics" && packet.json["values"] == fps["values"],
+		Check(packet["type"] == "metrics" && packet["values"] == fps["values"],
 		      "first subscription applies on the connection");
 	}
 	host.Send(second);
-	Packet packet;
+	Json packet;
 	host.Receive(packet);
-	Check(packet.json["type"] == "metrics" && packet.json["values"] == frame_time["values"],
+	Check(packet["type"] == "metrics" && packet["values"] == frame_time["values"],
 	      "second subscription replaces the first on the connection");
+}
+void TestReconnect() {
+	Host host;
+	Transport transport(host.path, {},
+	                    [](const Json& apply) { return Applied(apply["id"]); });
+	host.ConnectFrameless(transport);
+	host.Send(Apply(7, Json::object()));
+	host.Expect(Applied(7));
+	host.Disconnect();
+
+	host.ConnectFrameless(transport);
+	host.Send(Apply(7, Json::object()));
+	host.Expect(Applied(7));
 }
 } // namespace
 
@@ -295,8 +289,9 @@ int main() {
 	TestSettingsApplyRoundTrip();
 	TestSettingsApplyBeforeAccepted();
 	TestOutputAfterResolution();
-	TestLocalRefusedFallsBackToFrameless();
+	TestFrameAcceptanceRejected();
 	TestUnknownAndSessionState();
 	TestMetrics();
+	TestReconnect();
 	std::puts("session socket tests: ok");
 }

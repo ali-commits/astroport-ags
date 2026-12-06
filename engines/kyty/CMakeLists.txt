@@ -884,7 +884,7 @@ if(LINUX)
 	target_link_libraries(hang_watchdog_tests Threads::Threads)
 
 	add_executable(session_socket_tests EXCLUDE_FROM_ALL "${KYTY_TESTS_DIR}/SessionSocketTests.cpp"
-		"${KYTY_SOURCE_DIR}/streaming/protocol.cpp" "${KYTY_SOURCE_DIR}/streaming/transport.cpp")
+		"${KYTY_SOURCE_DIR}/streaming/transport.cpp")
 	target_include_directories(session_socket_tests PRIVATE "${KYTY_SOURCE_DIR}")
 	target_link_libraries(session_socket_tests PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 	add_test(NAME session_socket COMMAND session_socket_tests)

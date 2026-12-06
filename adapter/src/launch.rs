@@ -157,7 +157,7 @@ pub fn plan(l: &Launch, params: &Value) -> Result<Value, String> {
         .and_then(resolution)
         .or(l.screen)
         .unwrap_or((3840, 2160));
-    let fullscreen = standard["fullscreen"].as_bool().unwrap_or(true);
+    let fullscreen = params["play"] == "stream" || standard["fullscreen"].as_bool().unwrap_or(true);
     let (render, dlss) = upscaling(l.nvidia, standard, values, height);
     let mut chosen = BTreeMap::from([
         ("display.fps".to_owned(), fps.to_string()),
@@ -269,6 +269,7 @@ pub fn plan(l: &Launch, params: &Value) -> Result<Value, String> {
         ("ASTRO_PATCH_ENABLE".into(), enable),
         ("ASTRO_PATCH_SKIP".into(), skip),
     ]);
+    env.remove("KYTY_PIPELINE_LIST_PREPARE");
     env.remove("LD_PRELOAD");
     env.remove("LD_LIBRARY_PATH");
 
@@ -277,7 +278,7 @@ pub fn plan(l: &Launch, params: &Value) -> Result<Value, String> {
         "env": env,
         "cwd": run,
         "writable": [run, l.data.join("saves")],
-        "native_frames": true,
+        "native_frames": false,
         "controllers": ["dualsense"],
         "applied": {
             "display.fps": fps,
