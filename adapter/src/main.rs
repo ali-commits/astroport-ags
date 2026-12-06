@@ -210,7 +210,7 @@ impl State {
 
     fn library_list(&mut self) -> Value {
         let detected = self.detect(&Value::Null);
-        json!({"games": [library::entry(detected)]})
+        json!({"games": [library::entry(detected, &self.data)]})
     }
 }
 

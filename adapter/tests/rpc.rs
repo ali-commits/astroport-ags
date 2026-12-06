@@ -113,8 +113,8 @@ fn set_dump_lists_the_game_and_notifies() {
             "build": {"state": "missing", "version": "1.019"},
             "channels": [],
             "mods": true,
-            "cover": f.dump.join("sce_sys/icon0.png"),
-            "icon": f.dump.join("sce_sys/icon0.png")
+            "cover": f.data.canonicalize().unwrap().join("art/icon0.png"),
+            "icon": f.data.canonicalize().unwrap().join("art/icon0.png")
         }])
     );
     let p = a.call("page.describe", json!({}))["result"].clone();

@@ -45,14 +45,7 @@ fn hello_answers_protocol_3_launcher() {
     assert_eq!(r["result"]["roles"], json!(["launcher"]));
     assert_eq!(
         r["result"]["features"],
-        json!([
-            "library",
-            "page",
-            "values",
-            "jobs",
-            "live",
-            "metrics"
-        ])
+        json!(["library", "page", "values", "jobs", "live", "metrics"])
     );
     // The notice after a job is answered, not refused.
     let done = a.call(
@@ -117,6 +110,21 @@ fn the_game_is_listed_as_needs_input_without_a_dump() {
         json!({"state": "missing", "version": "1.019"})
     );
     assert_eq!(game["mods"], true);
+    // AGS takes art only from the extension's folders, and the dump is a game input, not one.
+    let data = f.data.canonicalize().unwrap();
+    for key in ["cover", "icon"] {
+        let art = std::path::Path::new(game[key].as_str().unwrap());
+        assert!(
+            art.starts_with(&data),
+            "{key} {} is outside {}",
+            art.display(),
+            data.display()
+        );
+        assert_eq!(
+            std::fs::read(art).unwrap(),
+            std::fs::read(f.dump.join("sce_sys/icon0.png")).unwrap()
+        );
+    }
 }
 
 #[test]
@@ -319,8 +327,7 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
         );
         assert_eq!(reply["result"]["native_frames"], false, "{reply}");
         assert_eq!(
-            reply["result"]["env"]["ASTROPORT_FULLSCREEN"],
-            "1",
+            reply["result"]["env"]["ASTROPORT_FULLSCREEN"], "1",
             "{reply}"
         );
         assert!(
@@ -335,7 +342,10 @@ fn launch_runs_the_build_folder_from_ags_and_the_profile_mods() {
         json!({"play": "local", "standard": {"fullscreen": false}}),
     );
     assert_eq!(local["result"]["native_frames"], false, "{local}");
-    assert_eq!(local["result"]["env"]["ASTROPORT_FULLSCREEN"], "0", "{local}");
+    assert_eq!(
+        local["result"]["env"]["ASTROPORT_FULLSCREEN"], "0",
+        "{local}"
+    );
     // A profile with every mod off skips the default ones.
     let off = launch(
         &mut a,
